@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The host's side of the conversation with the agent in the VM.
 //
-// The guest is untrusted. All it can do here is produce output and an exit status: every other kind
-// of message, and every message that is too long, ends the conversation.
+// The guest is untrusted. All it can do here is say that the command has started, and produce
+// output and an exit status: every other kind of message, and every message that is too long, ends
+// the conversation.
 #define _GNU_SOURCE
 #include "guest_channel.h"
 
@@ -30,7 +31,8 @@ struct conversation {
 	int input, output, errors;
 	int size_changes; // of our terminal, or -1 if the command does not use it
 	double deadline;  // 0 for none
-	bool killed;      // the time limit has passed, and we have asked to kill the command
+	void (*when_started)(void);
+	bool killed; // the time limit has passed, and we have asked to kill the command
 	size_t outgoing_length, outgoing_sent;
 	size_t incoming_length;
 	uint8_t outgoing[COMMAND_MAX_SIZE];
@@ -183,6 +185,11 @@ static int handle_frame(struct conversation *c)
 	c->incoming_length = 0;
 
 	switch (c->incoming[0]) {
+	case FRAME_STARTED:
+		if (c->when_started)
+			c->when_started();
+		c->when_started = NULL;
+		return STILL_RUNNING;
 	case FRAME_STDOUT:
 		return pass_on(c, c->output, payload, length);
 	case FRAME_STDERR:
@@ -270,6 +277,7 @@ int run_in_guest(int channel, const struct guest_command *command)
 	c.errors = command->errors;
 	c.size_changes = command->in_terminal ? take_over_terminal() : -1;
 	c.deadline = command->deadline;
+	c.when_started = command->when_started;
 	c.killed = false;
 	c.outgoing_length = c.outgoing_sent = c.incoming_length = 0;
 

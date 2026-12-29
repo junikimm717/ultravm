@@ -11,7 +11,7 @@ or your system.
     fvm start dev job1                                        # a VM that stays, named job1
     fvm exec job1 -- uname -a                                 # run something in it, as often as you like
     fvm stop job1                                             # and throw it away
-    fvm run -T dev -- bash                                    # a shell to use yourself
+    fvm run dev                                               # a shell to use yourself, like docker run --rm -it
 
 `dev` is the name of an image: a disk with Debian, compilers, Python and Node.js. There is also `playground`, for people: it
 has editors, tools and games. `fvm-web` gives everybody who opens [a web page](docs/web.md) a terminal in such a VM.
@@ -48,6 +48,17 @@ import a file that somebody you trust gave you:
 **One command.** `fvm run` passes input, output and the exit status through, as if the command ran locally. Three exit
 statuses are special: 123 means that no place was free in time (only with `-W`), 124 that the time limit was reached, 125
 that the VM failed (but a command can also return these itself). Every run starts from the same state.
+
+**A shell.** Without a command, `fvm run dev` opens a shell in your terminal, and `fvm exec job1` one in a VM that stays.
+Colours, editors, Ctrl-C and changing the size of the window work as usual. For any other program that needs a terminal,
+use `-T`: `fvm run -T dev -- python3`. When you leave the shell, the VM is thrown away.
+
+**How fast was it?** At a terminal, `fvm` shows how long the VM took to start, until your command ran:
+
+    ⚡ VM ready in 9.6 ms
+
+⚡ is below 15 ms, 🚀 below 30, 🐇 below 100, 🚲 below 500, 🐢 below 2000, and 🐌 is anything slower. If the output of `fvm`
+goes to a program or a file, this is left out.
 
 **A VM that stays.** Files and background processes are kept until `fvm stop`. `fvm ls` lists running VMs.
 

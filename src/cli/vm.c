@@ -24,6 +24,7 @@
 #include "fvm.h"
 #include "guest_channel.h"
 #include "image.h"
+#include "launch_time.h"
 #include "places.h"
 
 #define NAME_CHARACTERS "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-"
@@ -187,6 +188,7 @@ static struct vm start_vm(const char *snapshot, const struct vm_options *options
 		posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSID);
 
 	struct vm vm = {.messages = messages[0]};
+	launch_begins();
 	int error = posix_spawn(&vm.pid, program, &files, &attributes, arguments, environ);
 	if (error)
 		die("cannot run %s: %s", program, strerror(error));

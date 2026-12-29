@@ -235,11 +235,12 @@ static int run_command(void)
 	struct process process = start_process(&command);
 	close_fd(&terminal.theirs);
 	int code = 126;
-	int connected = 1;
+	unsigned char started[FRAME_HEADER_SIZE];
+	int connected = send_frame(FRAME_STARTED, started, 0);
 
 	if (process.pid > 0) {
 		int wait_status = 0;
-		connected = serve_process(&process);
+		connected = connected && serve_process(&process);
 		if (!connected)
 			kill(-process.pid, SIGKILL);
 		waitpid(process.pid, &wait_status, 0);

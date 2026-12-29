@@ -6,12 +6,13 @@
 #include <stddef.h>
 
 struct guest_command {
-	char **arguments;      // ends with NULL
-	char **variables;      // the environment, as NAME=VALUE; ends with NULL
-	const char *directory; // NULL: wherever the agent is
-	double deadline;       // from deadline_after(), 0 for none
-	bool in_terminal;      // the command gets a terminal, and ours is taken over for it
-	int input;             // -1: the command gets no input
+	char **arguments;           // ends with NULL
+	char **variables;           // the environment, as NAME=VALUE; ends with NULL
+	const char *directory;      // NULL: wherever the agent is
+	double deadline;            // from deadline_after(), 0 for none
+	bool in_terminal;           // the command gets a terminal, and ours is taken over for it
+	void (*when_started)(void); // may be NULL
+	int input;                  // -1: the command gets no input
 	int output, errors;
 };
 

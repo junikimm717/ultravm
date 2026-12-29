@@ -16,10 +16,12 @@
 #include "guest_channel.h"
 #include "help.h"
 #include "image.h"
+#include "launch_time.h"
 #include "limits.h"
 #include "places.h"
 #include "vm.h"
 
+#define HOME_IN_VM "/root"
 #define DEFAULT_UPLOAD_DIRECTORY "/work"
 #define DEFAULT_WRITE_BUDGET "4096" // MiB
 #define MAX_WRITE_BUDGET (1l << 40) // MiB
@@ -56,20 +58,57 @@ static int connect_or_die(const char *name)
 	return channel;
 }
 
+static void add_variable(struct options *options, char *variable)
+{
+	int count = 0;
+	while (options->command.variables[count])
+		count++;
+	if (count == COMMAND_MAX_VARIABLES)
+		die("too many -e: the limit is %d environment variables", COMMAND_MAX_VARIABLES);
+	options->command.variables[count] = variable;
+}
+
+static void use_terminal(struct options *options)
+{
+	static char variable[100]; // tells programs in the VM what our terminal can do
+	const char *type = getenv("TERM");
+	if (options->command.in_terminal)
+		return;
+	options->command.in_terminal = true;
+	snprintf(variable, sizeof(variable), "TERM=%s", type && *type ? type : "xterm-256color");
+	add_variable(options, variable);
+}
+
+static void choose_shell(struct options *options)
+{
+	static char *shell[] = {"/bin/sh", "-c",
+				"command -v bash >/dev/null && exec bash -l; exec sh -l", NULL};
+	options->command.arguments = shell;
+	if (!options->command.directory && !options->upload)
+		options->command.directory = HOME_IN_VM;
+	if (isatty(STDIN_FILENO) && isatty(STDOUT_FILENO))
+		use_terminal(options);
+}
+
 // The command follows the name of the image or VM, usually after a "--".
-static char **command_after_name(char **arguments)
+static void choose_command(struct options *options, char **arguments)
 {
 	char **command = arguments + 1;
+	if (!*command) {
+		choose_shell(options);
+		return;
+	}
 	if (!strcmp(*command, "--"))
 		command++;
 	if (!*command)
 		die("there is no command to run after the --");
-	return command;
+	options->command.arguments = command;
 }
 
 static int run(struct options *options, char **arguments)
 {
-	options->command.arguments = command_after_name(arguments);
+	choose_command(options, arguments);
+	options->command.when_started = launch_is_done;
 	const char *snapshot = find_snapshot(arguments[0]);
 	int channel, status = 0;
 	struct vm vm = start_private_vm(snapshot, &options->vm, &channel);
@@ -107,6 +146,7 @@ static int start(struct options *options, char **arguments)
 	check.arguments = (char *[]){"/bin/true", NULL};
 	check.deadline = deadline_after(START_TIME_LIMIT);
 	check.input = -1;
+	check.when_started = launch_is_done;
 	check.output = STDERR_FILENO;
 	int channel = connect_to_vm(name);
 	if (channel < 0 || run_in_guest(channel, &check)) {
@@ -121,7 +161,7 @@ static int start(struct options *options, char **arguments)
 
 static int exec(struct options *options, char **arguments)
 {
-	options->command.arguments = command_after_name(arguments);
+	choose_command(options, arguments);
 	options->command.deadline = deadline_after(options->time_limit);
 	int status = run_in_guest(connect_or_die(arguments[0]), &options->command);
 	if (status == EXIT_FVM_FAILED)
@@ -176,9 +216,9 @@ static int version(struct options *options, char **arguments)
 }
 
 static const struct subcommand subcommands[] = {
-    {"run", 2, -1, run, help_run},
+    {"run", 1, -1, run, help_run},
     {"start", 2, 2, start, help_start},
-    {"exec", 2, -1, exec, help_exec},
+    {"exec", 1, -1, exec, help_exec},
     {"push", 3, 3, push, help_push},
     {"pull", 3, 3, pull, help_pull},
     {"stop", 1, 1, stop, help_stop},
@@ -215,25 +255,6 @@ static const char *check_write_budget(const char *text)
 	return text;
 }
 
-static void add_variable(struct options *options, char *variable)
-{
-	int count = 0;
-	while (options->command.variables[count])
-		count++;
-	if (count == COMMAND_MAX_VARIABLES)
-		die("too many -e: the limit is %d environment variables", COMMAND_MAX_VARIABLES);
-	options->command.variables[count] = variable;
-}
-
-// Tells programs in the VM what our terminal can do.
-static void add_terminal_type(struct options *options)
-{
-	static char variable[100];
-	const char *type = getenv("TERM");
-	snprintf(variable, sizeof(variable), "TERM=%s", type && *type ? type : "xterm-256color");
-	add_variable(options, variable);
-}
-
 // Returns the arguments after the options.
 static char **parse_options(const struct subcommand *subcommand, struct options *options, int argc,
 			    char **argv)
@@ -251,8 +272,7 @@ static char **parse_options(const struct subcommand *subcommand, struct options 
 			options->time_limit = parse_seconds(option, optarg);
 			break;
 		case 'T':
-			options->command.in_terminal = true;
-			add_terminal_type(options);
+			use_terminal(options);
 			break;
 		case 'w':
 			options->command.directory = optarg;
@@ -312,7 +332,7 @@ int main(int argc, char **argv)
 	}
 
 	static char *variables[COMMAND_MAX_VARIABLES + 1] = {
-	    "HOME=/root",
+	    "HOME=" HOME_IN_VM,
 	    "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 	    "LANG=C.UTF-8",
 	};

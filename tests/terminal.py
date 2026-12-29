@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Checks for fvm -T: this program plays the user, at a terminal of its own."""
+"""Checks of fvm at a terminal: this program plays the user."""
 
 import fcntl
 import os
@@ -16,12 +16,12 @@ from harness import IMAGE, CheckFailed, check, expect
 class User:
     """Someone at a terminal in which fvm runs a command in a new VM."""
 
-    def __init__(self, test, *command, rows=30, columns=100):
+    def __init__(self, test, *arguments, rows=30, columns=100):
         self.screen, self.terminal = pty.openpty()
         self.resize(rows, columns)
         self.settings = termios.tcgetattr(self.terminal)
         self.fvm = subprocess.Popen(
-            [test.fvm_path, "run", "-T", "-t", "30", IMAGE, "--", *command],
+            [test.fvm_path, *arguments],
             stdin=self.terminal,
             stdout=self.terminal,
             stderr=self.terminal,
@@ -61,9 +61,15 @@ class User:
         os.close(self.terminal)
 
 
+def user_of_command(test, *command):
+    user = User(test, "run", "-T", "-t", "30", IMAGE, "--", *command)
+    user.wait_for(" ms")  # how long the VM took to start
+    return user
+
+
 @check("-T: size, resizing, Ctrl-C and exit status")
 def check_terminal_basics(test):
-    with User(test, "bash", "--norc") as user:
+    with user_of_command(test, "bash", "--norc") as user:
         user.type("tty; stty size; echo $TERM; echo fir''st\n")
         shown = user.wait_for("first")
         for wanted in ("/dev/pts/", "30 100", "xterm-256color"):
@@ -87,7 +93,7 @@ def check_terminal_basics(test):
 @check("-T: long output arrives completely, also the end")
 def check_terminal_output_is_complete(test):
     for _ in range(10):
-        with User(test, "sh", "-c", "seq 20000; printf THE-END") as user:
+        with user_of_command(test, "sh", "-c", "seq 20000; printf THE-END") as user:
             numbers = user.wait_for("THE-END").split()
             expect(numbers, [str(number) for number in range(1, 20001)], "numbers")
             expect(user.fvm.wait(timeout=5), 0, "exit status")
@@ -95,7 +101,8 @@ def check_terminal_output_is_complete(test):
 
 @check("-T: pasting more than the terminal takes at once")
 def check_terminal_paste(test):
-    with User(test, "sh", "-c", "stty raw -echo; echo ready; head -c 300000 | md5sum") as user:
+    script = "stty raw -echo; echo ready; head -c 300000 | md5sum"
+    with user_of_command(test, "sh", "-c", script) as user:
         user.wait_for("ready")
         text = "0123456789" * 30000
         for start in range(0, len(text), 1000):
@@ -108,3 +115,32 @@ def check_terminal_paste(test):
 def check_terminal_is_needed(test):
     done = test.run("true", options=["-T"])
     expect((done.returncode, "-T needs a terminal" in done.stderr), (125, True))
+
+
+@check("without a command there is a shell, in a terminal if we have one")
+def check_without_a_command_there_is_a_shell(test):
+    with User(test, "run", IMAGE) as user:
+        user.type("tty; pwd; shopt login_shell; echo do''ne; exit 5\n")
+        shown = user.wait_for("done")
+        for wanted in ("/dev/pts/", "/root", "login_shell    \ton"):
+            expect(wanted in shown, True, f"{wanted!r} in {shown!r}")
+        expect(user.fvm.wait(timeout=5), 5, "exit status")
+    piped = test.fvm("run", IMAGE, stdin=b"pwd; tty")
+    expect(piped.stdout, "/root\nnot a tty")
+    with test.started("shell"):
+        expect(test.fvm("exec", "shell", stdin=b"pwd").stdout, "/root")
+    expect(test.fvm("run", IMAGE, "--").returncode, 125, "status with a -- and no command")
+
+
+@check("the launch time is shown to people, not to programs")
+def check_the_launch_time_is_shown_to_people(test):
+    with User(test, "run", "-t", "30", IMAGE, "--", "sleep", "0.7") as user:
+        milliseconds = float(user.wait_for(" ms", seconds=5).split("VM ready in ")[1])
+        if not 1 < milliseconds < 600:
+            raise CheckFailed(f"{milliseconds} ms for a VM; the command ran for 700")
+        expect(user.fvm.wait(timeout=5), 0, "exit status")
+    with User(test, "start", IMAGE, "timed") as user:
+        user.wait_for("VM ready in ", seconds=5)
+        expect(user.fvm.wait(timeout=5), 0, "exit status")
+    test.fvm("stop", "timed")
+    expect(test.run("true").stderr, "", "messages for a program")

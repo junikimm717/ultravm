@@ -30,6 +30,7 @@ const char help_overview[] =
 	"\n"
 	"A new VM for one command, thrown away afterwards:\n"
 	"  fvm run [OPTIONS] IMAGE -- COMMAND...\n"
+	"  fvm run IMAGE                     a shell, to use yourself\n"
 	"\n"
 	"A VM that stays, for many commands:\n"
 	"  fvm start [OPTIONS] IMAGE NAME\n"
@@ -54,9 +55,14 @@ const char help_overview[] =
 	"  127  the command was not found in the VM\n";
 
 const char help_run[] =
-	"usage: fvm run [OPTIONS] IMAGE -- COMMAND...\n"
+	"usage: fvm run [OPTIONS] IMAGE [-- COMMAND...]\n"
 	"\n"
-	"Starts a new VM, runs the command in it, and throws the VM away.\n"
+	"Starts a new VM, runs the command in it, and throws the VM away. Without a command, runs\n"
+	"a shell, in your terminal if there is one.\n"
+	"\n"
+	"At a terminal, it also shows how long the VM took to start, until the command ran:\n"
+	"⚡ below 15 ms, 🚀 30, 🐇 100, 🚲 500, 🐢 2000, or 🐌\n"
+	"\n"
 	IMAGE_ARGUMENT
 	"\n"
 	COMMAND_OPTIONS
@@ -74,10 +80,10 @@ const char help_start[] =
 	"                 (for as long as it runs: whoever captures stderr has to wait for that)\n";
 
 const char help_exec[] =
-	"usage: fvm exec [OPTIONS] NAME -- COMMAND...\n"
+	"usage: fvm exec [OPTIONS] NAME [-- COMMAND...]\n"
 	"\n"
-	"Runs a command in a VM that was started with 'fvm start'. If another command is\n"
-	"running in the VM, this one waits for it to end.\n"
+	"Runs a command, or else a shell, in a VM that was started with 'fvm start'. If\n"
+	"another command is running in the VM, this one waits for it to end.\n"
 	"\n"
 	COMMAND_OPTIONS;
 

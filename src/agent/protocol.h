@@ -5,9 +5,9 @@
 // endian), and the payload.
 //
 // To run a command, the host sends its arguments, environment and directory one frame each, then
-// FRAME_START. While the command runs, the host sends input and the agent sends output. The agent
-// ends with FRAME_EXIT, after which the host may start another command. Only one runs at a time. If
-// the host disconnects, the agent kills the command.
+// FRAME_START. The agent answers with FRAME_STARTED. While the command runs, the host sends input
+// and the agent sends output. The agent ends with FRAME_EXIT, after which the host may start
+// another command. Only one runs at a time. If the host disconnects, the agent kills the command.
 //
 // The agent is built without a C library, so this file must not include anything.
 #pragma once
@@ -26,6 +26,7 @@
 #define FRAME_KILL 'K' // kill the command, but still report how it ended
 
 // From the agent.
+#define FRAME_STARTED 'S' // without payload
 #define FRAME_STDOUT 'O'
 #define FRAME_STDERR 'E'
 #define FRAME_EXIT 'Q' // the exit status in 4 bytes, little endian; 128 + N after signal N
