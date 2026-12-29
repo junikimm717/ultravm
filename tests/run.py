@@ -108,8 +108,11 @@ def check_the_time_limit_counts_copying_the_directory_and(test):
 
 @check("the time limit ends a fork bomb")
 def check_the_time_limit_ends_a_fork_bomb(test):
-    done = test.run("bash", "-c", ":(){ :|:& };:; sleep 60", options=["-t", 3])
-    expect(done.returncode, 124)
+    # The bomb uses up the VM's memory, and Linux then kills processes. If it happened to pick the
+    # command itself, that would rightly end with status 137, so only the bomb may be picked.
+    protect, unprotect = (f"echo {score} > /proc/self/oom_score_adj" for score in (-1000, 0))
+    bomb = f"{protect}; ({unprotect}; :(){{ :|:& }};:); sleep 60"
+    expect(test.run("bash", "-c", bomb, options=["-t", 3]).returncode, 124)
 
 
 @check("a crash of the guest's kernel gives status 125")
