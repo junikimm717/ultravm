@@ -2,18 +2,33 @@
 // Named images, and the snapshots that belong to them.
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdnoreturn.h>
+
+// In the directory from fvm_home()
+#define IMAGE_DIRECTORY "images"
+#define VM_DIRECTORY "vms"
 
 // Returns the snapshot file for an image name, after making it if necessary. The path of a snapshot
 // file is returned as it is.
 const char *find_snapshot(const char *name_or_file);
+
+// The same for a VM that keeps its disk, see kept.h.
+const char *find_kept_snapshot(const char *vm_name);
+
+// To be called before anything writes to a disk: its snapshot is no longer valid from here on, not
+// even after a power failure.
+void invalidate_snapshot(const char *disk);
 
 // Prints what a snapshot of this disk, made now, would be good for. For fvm-image, which stores it.
 void print_snapshot_key(const char *disk);
 
 // Becomes fvm-image. arguments[0] is replaced.
 noreturn void run_image_tool(char **arguments);
+
+// Runs fvm-image, with our stderr for all it has to say. Returns whether it succeeded.
+bool call_image_tool(char **arguments);
 
 // Writes the path of a program that is installed next to fvm.
 void path_next_to_fvm(char *path, size_t size, const char *program);

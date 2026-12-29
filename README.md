@@ -60,7 +60,7 @@ use `-T`: `fvm run -T dev -- python3`. When you leave the shell, the VM is throw
 ⚡ is below 15 ms, 🚀 below 30, 🐇 below 100, 🚲 below 500, 🐢 below 2000, and 🐌 is anything slower. If the output of `fvm`
 goes to a program or a file, this is left out.
 
-**A VM that stays.** Files and background processes are kept until `fvm stop`. `fvm ls` lists running VMs.
+**A VM that stays.** Files and background processes are kept until `fvm stop`. `fvm ls` lists these VMs.
 
     fvm start -n user dev job1
     fvm push job1 ./project /work                             # copy a directory in
@@ -77,6 +77,17 @@ Commands do not wait for each other: several people, programs or AI agents can w
 
 This works at any time, also for servers that only listen on `localhost`, and for VMs without a network. The VM cannot use it
 to reach anything.
+
+**A VM that keeps its disk.** With `--keep`, a VM is still there after you stop it, or after the computer was switched off:
+
+    fvm start --keep dev box                                  # its disk starts as a copy of the image
+    fvm stop box                                              # programs get 10 s to end; the disk stays
+    fvm start box                                             # continue with everything that is on it
+    fvm rm box                                                # delete it for good
+
+Only the disk is kept, not running programs, nor files in `/tmp`. [Services that start at
+boot](docs/images.md#start-services-at-boot) are running again. `-n` and other options are not remembered, so
+give them at each start. The disk needs space on yours, at most the `size` in the image's recipe.
 
 **Many VMs at once.** Start as many as you like, for example for a group of AI agents. So that they do not use up your
 computer's memory, set a limit once. It holds for all your VMs together, and further ones wait in line:
@@ -105,10 +116,10 @@ your computer.
 
 | | |
 |---|---|
-| Files | It sees the image and what you copy in. Its changes are lost when the VM ends, unless you `pull` them, which has no size limit |
+| Files | It sees the image and what you copy in. Its changes are lost when the VM ends, unless you started it with `--keep`, or `pull` them, which has no size limit |
 | Network | None. With `-n user`: public IPv4 addresses and name lookups, but not your computer or private networks |
 | Memory and CPUs | What the image specifies; 4 GB and 4 CPUs for `dev` |
-| Disk writes | 4 GB by default (`-q MIB`), kept in your computer's memory. So a `dev` VM can take up to 8 GB of it in total. After that, writes fail |
+| Disk writes | 4 GB by default (`-q MIB`), kept in your computer's memory. So a `dev` VM can take up to 8 GB of it in total. After that, writes fail. With `--keep`: to a file on your disk, up to the size in the image's recipe |
 | Time | Unlimited, unless you set `-t SECONDS` for a command |
 
 What this does **not** protect you from:

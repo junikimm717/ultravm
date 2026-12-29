@@ -9,6 +9,7 @@ of these files in the image directory:
   NAME.snap    a VM that has booted from the disk, for this build of fvm on this kind of CPU
   NAME.key     what NAME.snap was made for, see src/cli/image.c
   NAME.lock    held while any of these is being changed. Stays when the image is deleted
+VMs that keep their disk have the same files in another directory.
 """
 
 import argparse
@@ -48,11 +49,13 @@ from image_disk import (  # noqa: E402
     make_snapshot,
     pack_recipe,
     read_recipe,
+    recipe_without_base,
     run_setup,
     unpack_base,
 )
 from image_download import fetch_layers, pin, write_initramfs  # noqa: E402
-from image_save import receive_disk, recipe_of_saved  # noqa: E402
+from image_keep import forget, keep, prepare  # noqa: E402
+from image_save import receive_disk  # noqa: E402
 
 
 def build(options):
@@ -109,7 +112,8 @@ def receive(options):
     with work_directory() as work:
         say(f"copying the disk of the VM to the image {image.name}")
         receive_disk(sys.stdin.buffer, work / "disk", original_disk.stat().st_size)
-        (work / "recipe").write_text(recipe_of_saved(recipe))
+        origin = f"# Saved from a VM that was started from {options.original.stem}"
+        (work / "recipe").write_text(recipe_without_base(recipe, origin))
         image.replace(work / "disk", work / "recipe")
     make_snapshot(image)
 
@@ -264,12 +268,21 @@ def add_snap_command(commands):
     )
 
 
-def add_receive_command(commands):
-    """Without help, so that it is not listed: only fvm uses it."""
+def add_internal_commands(commands):
+    """Without help, so that they are not listed: only fvm uses them."""
     command = commands.add_parser("receive")
     command.set_defaults(function=receive)
     command.add_argument("name")
     command.add_argument("original", type=Path)
+
+    command = commands.add_parser("keep")
+    command.set_defaults(function=keep)
+    command.add_argument("image")
+    command.add_argument("name")
+    for name, function in (("prepare", prepare), ("forget", forget)):
+        command = commands.add_parser(name)
+        command.set_defaults(function=function)
+        command.add_argument("name")
 
 
 def parse_arguments():
@@ -282,7 +295,7 @@ def parse_arguments():
     add_build_command(commands)
     add_export_and_import_commands(commands)
     add_snap_command(commands)
-    add_receive_command(commands)
+    add_internal_commands(commands)
     add_command(commands, "ls", list_images, "List the images")
     add_command(
         commands,

@@ -12,7 +12,7 @@ import subprocess
 import sys
 import threading
 
-from image_common import IMAGES, PROGRAMS, die, run, say, work_directory
+from image_common import IMAGES, PROGRAMS, die, persist, run, say, work_directory
 from image_download import write_small_initramfs
 
 KERNEL_OPTIONS = "console=ttyS0 quiet reboot=t panic=-1"
@@ -94,22 +94,24 @@ def run_vm(arguments, report=None, keep_open=(), time_limit=None):
 
 
 class Image:
-    """The files of one image, see the top of this file."""
+    """The files of one image, see the top of fvm-image. Those in VMS belong to a single VM."""
 
-    def __init__(self, name):
+    def __init__(self, name, directory=IMAGES):
         if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,60}", name):
             die(f"{name!r} cannot be the name of an image: use letters, digits and _ . -")
-        IMAGES.mkdir(mode=0o700, parents=True, exist_ok=True)
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.name = name
-        self.disk = IMAGES / f"{name}.ext4"
-        self.snapshot = IMAGES / f"{name}.snap"
-        self.key = IMAGES / f"{name}.key"
-        self.recipe = IMAGES / f"{name}.recipe"
-        self.lock = IMAGES / f"{name}.lock"
+        self.is_shared = directory == IMAGES
+        self.disk = directory / f"{name}.ext4"
+        self.snapshot = directory / f"{name}.snap"
+        self.key = directory / f"{name}.key"
+        self.recipe = directory / f"{name}.recipe"
+        self.lock = directory / f"{name}.lock"
 
     def must_exist(self):
         if not self.disk.exists():
-            die(f"there is no image named {self.name} (to see all: fvm image ls)")
+            kind, command = ("image", "fvm image ls") if self.is_shared else ("VM", "fvm ls")
+            die(f"there is no {kind} named {self.name} (to see all: {command})")
 
     def remove_snapshot(self):
         # The key first: whoever finds it uses the snapshot, and otherwise waits for the lock
@@ -145,6 +147,12 @@ def read_recipe(path):
     if not recipe["cpus"].isdigit():
         die(f"{path}: cpus must be a number, such as 4")
     return recipe
+
+
+def recipe_without_base(path, origin):
+    """For a disk that this recipe does not lead to: only how much memory and how many CPUs."""
+    text = re.sub(r"(?m)^\s*base\s*=.*\n?", "", path.read_text())
+    return f"{origin}\n{text}"
 
 
 # ---- Making snapshots
@@ -194,9 +202,9 @@ def is_snapshot(path):
         return file.read(6) == b"fastvm"
 
 
-def copy_disk(disk, copy):
+def copy_disk(disk, copy, *options):
     """Takes little time and space where the file system can share data between files."""
-    run("cp", "--reflink=auto", "--sparse=always", disk, copy)
+    run("cp", "--reflink=auto", "--sparse=always", *options, disk, copy)
     copy.chmod(0o600)
 
 
@@ -207,19 +215,25 @@ def make_snapshot(image, even_if_current=False):
         image.must_exist()
         if has_current_snapshot(image) and not even_if_current:
             return
-        say(f"preparing {image.name} for this machine")
+        say(f"preparing {image.name} for {'this machine' if image.is_shared else 'its next start'}")
         with work_directory() as work:
-            # A copy, because running VMs read from the old disk, and would see every change
-            copy_disk(image.disk, work / "disk")
             image.remove_snapshot()
-            os.replace(work / "disk", image.disk)
+            if image.is_shared:
+                # A copy, because running VMs read from the old disk, and would see every change
+                copy_disk(image.disk, work / "disk")
+                os.replace(work / "disk", image.disk)
             boot_and_save(image, work)
-        # From now on every VM relies on the disk being as it was when the snapshot was made.
-        image.disk.chmod(0o400)
+        if image.is_shared:
+            # From now on every VM relies on the disk being as it was when the snapshot was made.
+            image.disk.chmod(0o400)
         if not is_snapshot(image.snapshot):
             die("taking the snapshot failed; the messages above may say why")
         # Only makes starts from a slow disk faster, so it does no harm if it fails.
         subprocess.run([PROGRAMS / "fvm", "record", image.snapshot], check=False)
+        # The key must not outlive a power failure that the others do not: the VM would mix the
+        # state of its file system in the snapshot with another one on the disk.
+        persist(image.disk)
+        persist(image.snapshot)
         image.key.write_bytes(current_key(image))
 
 

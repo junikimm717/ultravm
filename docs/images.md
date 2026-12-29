@@ -65,6 +65,10 @@ What is on the disk comes along, also passwords and keys that somebody has left 
 in `/tmp`, `/run` and `/dev/shm`. The image is booted once, and starts its services as described above. Whatever the first user
 has planted is in there, too: the copies are locked in, but do not take their results for honest.
 
+`fvm save builder dev` replaces the image it came from, for example to repair something. New VMs then have the change, and those
+that are running go on with the old disk. The recipe's `setup.sh` does not know about it, so change that as well, or the
+next build brings the old state back.
+
 A recipe is better for the long run, because it shows what is in the image and can be repeated.
 
 ## Share it
@@ -83,7 +87,8 @@ changes. [Why](how-it-works.md#images-and-snapshots).
     fvm image rm numbers
     fvm image clean                                   # delete downloads that are only needed to build again
 
-Images are stored in `~/.local/share/fvm`, or in `$FVM_HOME` if that is set.
+Images are stored in `~/.local/share/fvm`, or in `$FVM_HOME` if that is set. The disks of VMs from `fvm start --keep` are there, too.
+Such a VM does not need its image any more, and does not change when you build that again.
 
 **In a project.** After `fvm init`, a directory keeps its own images, in `.fvm`. This holds for all commands that run there or
 below. Git ignores it, `fvm run -i` does not copy it, and when you delete it, everything is gone. `fvm` refuses a `.fvm` with

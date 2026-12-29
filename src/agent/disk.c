@@ -41,6 +41,17 @@ static int install(const char *source, const char *temporary, const char *target
 	return is_complete && syscall(__NR_rename, temporary, target) == 0;
 }
 
+// On a full disk, the old version has to make room for the new one. Then a failure in the middle
+// does leave it without either, but whoever has filled their disk could not get at it otherwise.
+static int install_even_if_full(const char *source, const char *temporary, const char *target)
+{
+	if (install(source, temporary, target))
+		return 1;
+	unlink(temporary);
+	unlink(target);
+	return install(source, temporary, target);
+}
+
 int prepare_disk(void)
 {
 	mkdir("/dev", 0755);
@@ -49,12 +60,11 @@ int prepare_disk(void)
 		dprintf(2, "fvm-agent: cannot use the disk: error %d\n", errno);
 		return 1;
 	}
-	if (!install("/init", MOUNT_POINT "/fastvm/agent.new", MOUNT_POINT "/fastvm/agent") ||
-	    !install("/start", MOUNT_POINT "/fastvm/init.new", MOUNT_POINT "/fastvm/init")) {
-		dprintf(2,
-			"fvm-agent: cannot write to the disk: error %d. If it is full, build the "
-			"image again with a larger size\n",
-			errno);
+	if (!install_even_if_full("/init", MOUNT_POINT "/fastvm/agent.new",
+				  MOUNT_POINT "/fastvm/agent") ||
+	    !install_even_if_full("/start", MOUNT_POINT "/fastvm/init.new",
+				  MOUNT_POINT "/fastvm/init")) {
+		dprintf(2, "fvm-agent: cannot write to the disk: error %d\n", errno);
 		return 1;
 	}
 	mkdir(MOUNT_POINT "/dev", 0755);

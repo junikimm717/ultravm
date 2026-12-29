@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
+#include <limits.h>
 #include <math.h>
 #include <signal.h>
 #include <stdnoreturn.h>
@@ -18,6 +19,7 @@
 #include "help.h"
 #include "home.h"
 #include "image.h"
+#include "kept.h"
 #include "launch_time.h"
 #include "limits.h"
 #include "places.h"
@@ -30,6 +32,7 @@
 #define MAX_WRITE_BUDGET (1l << 40) // MiB
 #define START_TIME_LIMIT 10         // seconds until a new VM has to respond
 #define RECORDED_TIME "300"         // milliseconds of a VM's start, see record_start()
+#define KEEP_OPTION 256             // --keep has no short form
 #define LAST_MESSAGE_WAIT 300       // milliseconds for a VM that failed to say why
 
 struct options {
@@ -37,6 +40,8 @@ struct options {
 	struct guest_command command;
 	const char *upload; // a directory to copy into the VM first
 	double time_limit;  // in seconds, 0 for none
+	bool keep;          // the disk, when the VM is stopped
+	bool has_write_budget;
 };
 
 struct subcommand {
@@ -111,6 +116,8 @@ static void choose_command(struct options *options, char **arguments)
 
 static int run(struct options *options, char **arguments)
 {
+	if (options->keep)
+		die("run always throws the VM away; use fvm start --keep");
 	choose_command(options, arguments);
 	options->command.when_started = launch_is_done;
 	const char *snapshot = find_snapshot(arguments[0]);
@@ -137,14 +144,44 @@ static int run(struct options *options, char **arguments)
 	return status;
 }
 
+// For "start --keep IMAGE NAME", and for "start NAME" with one that was kept before.
+static const char *choose_kept_vm(struct options *options, const char *image, const char *name)
+{
+	int running = connect_to_vm(name);
+	if (running >= 0)
+		die("a VM named %s is already running", name);
+	if (options->has_write_budget)
+		die("-q is for VMs that keep what they write in memory. This one can fill its "
+		    "disk, whose size comes from the image");
+	options->vm.write_budget = "0";
+	if (image)
+		create_kept_vm(image, name);
+	return prepare_kept_vm(name, &options->vm);
+}
+
+static const char *choose_snapshot(struct options *options, const char *image, const char *name)
+{
+	if (options->keep && !image)
+		die("--keep needs an image and a name: fvm start --keep IMAGE NAME");
+	if (options->keep || !image)
+		return choose_kept_vm(options, image, name);
+	if (is_kept_vm(name))
+		die("there already is a VM named %s (to start it: fvm start %s; to delete it: fvm "
+		    "rm %s)",
+		    name, name, name);
+	return find_snapshot(image);
+}
+
 static int start(struct options *options, char **arguments)
 {
-	const char *name = arguments[1];
+	const char *image = arguments[1] ? arguments[0] : NULL;
+	const char *name = arguments[1] ? arguments[1] : arguments[0];
 	if (options->upload)
 		die("start has no option -i; use fvm push after it");
 	if (options->command.in_terminal)
 		die("start has no option -T; use fvm exec -T after it");
-	struct vm vm = start_named_vm(find_snapshot(arguments[0]), &options->vm, name);
+	const char *snapshot = choose_snapshot(options, image, name);
+	struct vm vm = start_named_vm(snapshot, &options->vm, name);
 
 	struct guest_command check = options->command;
 	check.arguments = (char *[]){"/bin/true", NULL};
@@ -160,6 +197,8 @@ static int start(struct options *options, char **arguments)
 		die("the VM did not start (to see its console: fvm start -v ...)");
 	}
 	show_messages(&vm, 0);
+	if (options->vm.own_disk)
+		unlink(snapshot); // it was good for this one start, and is big
 	return 0;
 }
 
@@ -201,8 +240,17 @@ static int forward(struct options *options, char **arguments)
 
 static int stop(struct options *options, char **arguments)
 {
-	(void)options;
+	char disk[PATH_MAX];
+	if (read_disk_path(disk, sizeof(disk), arguments[0]))
+		return stop_kept_vm(arguments[0], disk, &options->command);
 	stop_vm(arguments[0]);
+	return 0;
+}
+
+static int rm(struct options *options, char **arguments)
+{
+	(void)options;
+	remove_kept_vm(arguments[0]);
 	return 0;
 }
 
@@ -211,6 +259,7 @@ static int list(struct options *options, char **arguments)
 	(void)options;
 	(void)arguments;
 	list_vms();
+	list_kept_vms();
 	return 0;
 }
 
@@ -240,12 +289,13 @@ static int version(struct options *options, char **arguments)
 }
 
 static const struct subcommand subcommands[] = {
-    {"run", 1, -1, run, help_run},    {"start", 2, 2, start, help_start},
+    {"run", 1, -1, run, help_run},    {"start", 1, 2, start, help_start},
     {"exec", 1, -1, exec, help_exec}, {"push", 3, 3, push, help_push},
     {"pull", 3, 3, pull, help_pull},  {"stop", 1, 1, stop, help_stop},
     {"save", 2, 2, save, help_save},  {"forward", 1, 17, forward, help_forward},
     {"ls", 0, 0, list, help_ls},      {"limits", 0, 2, limits, help_limits},
     {"init", 0, 0, init, help_init},  {"version", 0, 0, version, help_version},
+    {"rm", 1, 1, rm, help_rm},
 };
 
 static const struct subcommand *find_subcommand(const char *name)
@@ -280,7 +330,8 @@ static const char *check_write_budget(const char *text)
 static char **parse_options(const struct subcommand *subcommand, struct options *options, int argc,
 			    char **argv)
 {
-	static const struct option long_options[] = {{"help", no_argument, NULL, 'h'}, {0}};
+	static const struct option long_options[] = {
+	    {"help", no_argument, NULL, 'h'}, {"keep", no_argument, NULL, KEEP_OPTION}, {0}};
 	int option;
 	optind = 2;
 	// The + stops at the first argument that is not an option: the rest is for the command.
@@ -303,12 +354,16 @@ static char **parse_options(const struct subcommand *subcommand, struct options 
 			break;
 		case 'q':
 			options->vm.write_budget = check_write_budget(optarg);
+			options->has_write_budget = true;
 			break;
 		case 'i':
 			options->upload = optarg;
 			break;
 		case 'W':
 			options->vm.patience = parse_seconds(option, optarg);
+			break;
+		case KEEP_OPTION:
+			options->keep = true;
 			break;
 		case 'v':
 			options->vm.show_console = true;

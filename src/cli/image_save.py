@@ -4,7 +4,6 @@
 It comes from the VM, so it may contain anything. We only store it: nothing on this computer looks
 at the file system on it."""
 
-import re
 import struct
 
 from image_common import die
@@ -37,9 +36,3 @@ def receive_disk(stream, path, wanted_size):
             disk.write(read_exactly(stream, BLOCK_SIZE))
             next_number = number + 1
         disk.truncate(size)
-
-
-def recipe_of_saved(original):
-    """Memory and CPUs are as before, but no recipe leads to this disk."""
-    text = re.sub(r"(?m)^\s*base\s*=.*\n?", "", original.read_text())
-    return f"# Saved from a VM of the image {original.stem}\n{text}"

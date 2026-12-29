@@ -20,7 +20,7 @@ process. `disk.ext4` is a file with an ext4 file system, without partitions. **T
 | `-a TEXT` | The kernel's command line. `panic=-1` ends the VM when the kernel crashes, instead of leaving it hanging |
 | `-i FILE` | An initial file system (initrd) |
 | `-m MIB`, `-p CPUS` | Memory (512) and number of processors (1) |
-| `-d FILE` | A disk. May be repeated. `,ro` makes it read-only; `,cow` keeps changes in memory and forgets them at the end |
+| `-d FILE` | A disk. May be repeated. `,ro` makes it read-only; `,cow` keeps changes in memory and forgets them at the end. Without either, the file is locked, and no other VM can write to it. With `-r`: use this file instead of the one that the snapshot names, and with `,rw` also write to it. That is only safe once: afterwards the snapshot does not fit any more |
 | `-q MIB` | How much may be written to such temporary disks (4096) |
 | `-n KIND` | Network, see below. None by default |
 | `-x CHANNEL` | A direct connection to a program in the VM, which opens `/dev/vport1p1`, keeps it open, and reads nothing until a client is connected. `listen:PATH` creates a Unix socket for clients, `fd:N` and `listenfd:N` use one that is already open, `none` only prepares it for a later snapshot |
@@ -80,7 +80,7 @@ what your program holds itself:
 ### Rules for the files
 
 - The snapshot needs its disks, unchanged: `fastvm` refuses if the size or modification time differ. Use `-d` with `-r` if a
-  disk has moved. While the snapshot is taken, disks cannot be `,cow`; in the copies they always are.
+  disk has moved. While the snapshot is taken, disks cannot be `,cow`; in the copies they are unless you use `-d FILE,rw`.
 - Do not overwrite or truncate the snapshot or its disks while copies run.
 - A snapshot only works with the same build of `fastvm`, on the same processor model and clock frequency.
 - It contains the VM's memory, so keep it as private as what was in there. Only start snapshots you trust.

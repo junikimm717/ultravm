@@ -65,18 +65,25 @@ static void create_seed(void)
 		die_errno("getrandom");
 }
 
+// `replacement` is PATH[,rw], or null for the original disk. Only with rw does the guest write to
+// the file.
 static void restore_disk(struct virtio_device *device, const struct saved_disk *saved,
-			 const char *path)
+			 char *replacement)
 {
 	struct stat status;
-	device->fd = open(path, O_RDONLY | O_CLOEXEC);
+	bool writes_to_file = replacement && virtio_blk_take_option(replacement, ",rw");
+	const char *path = replacement ? replacement : saved->path;
+	// Locked before we compare: another VM may have changed it until now
+	device->fd =
+	    writes_to_file ? virtio_blk_open_for_writing(path) : open(path, O_RDONLY | O_CLOEXEC);
 	if (device->fd < 0 || fstat(device->fd, &status))
 		die_errno("disk %s", path);
 	if (status.st_size != saved->size || status.st_mtim.tv_sec != saved->modified_sec ||
 	    status.st_mtim.tv_nsec != saved->modified_nsec)
 		die("disk %s has changed since the snapshot was taken, take the snapshot again",
 		    path);
-	virtio_blk_use_private_copy(device);
+	if (!writes_to_file)
+		virtio_blk_use_private_copy(device);
 }
 
 static void restore_channel(struct virtio_device *device, const char *specification)
@@ -98,10 +105,9 @@ void snapshot_restore_devices(const struct restored_connections *connections)
 		struct virtio_device *device = &devices.list[i];
 		virtio_init_host_side(device, true);
 		if (device->type == VIRTIO_ID_BLOCK) {
-			const char *path = disk_count < connections->disk_count
-					       ? connections->disks[disk_count]
-					       : header->disks[i].path;
-			restore_disk(device, &header->disks[i], path);
+			bool is_replaced = disk_count < connections->disk_count;
+			restore_disk(device, &header->disks[i],
+				     is_replaced ? connections->disks[disk_count] : NULL);
 			disk_count++;
 		} else if (device->type == VIRTIO_ID_CONSOLE) {
 			has_channel = true;

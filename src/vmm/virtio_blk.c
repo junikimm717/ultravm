@@ -5,6 +5,7 @@
 #include "guest_memory.h"
 #include "util.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <linux/virtio_blk.h>
 #include <pthread.h>
@@ -12,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -22,7 +24,7 @@
 
 struct disk_write_budget disk_write_budget = {.bytes_left = 4ull << 30};
 
-static bool take_option(char *specification, const char *option)
+bool virtio_blk_take_option(char *specification, const char *option)
 {
 	char *comma = strrchr(specification, ',');
 	if (!comma || strcmp(comma, option))
@@ -31,13 +33,26 @@ static bool take_option(char *specification, const char *option)
 	return true;
 }
 
+int virtio_blk_open_for_writing(const char *path)
+{
+	int fd = open(path, O_RDWR | O_CLOEXEC);
+	if (fd < 0)
+		die_errno("disk %s", path);
+	if (flock(fd, LOCK_EX | LOCK_NB)) {
+		if (errno == EWOULDBLOCK)
+			die("disk %s is in use by another VM", path);
+		die_errno("cannot lock the disk %s", path);
+	}
+	return fd;
+}
+
 void virtio_blk_add(char *specification)
 {
 	bool read_only = false, private_copy = false;
 	for (;;) {
-		if (take_option(specification, ",ro"))
+		if (virtio_blk_take_option(specification, ",ro"))
 			read_only = true;
-		else if (take_option(specification, ",cow"))
+		else if (virtio_blk_take_option(specification, ",cow"))
 			private_copy = true;
 		else
 			break;
@@ -45,8 +60,10 @@ void virtio_blk_add(char *specification)
 	struct virtio_device *device = virtio_add_device(
 	    VIRTIO_ID_BLOCK, FEATURE(VIRTIO_BLK_F_FLUSH) | FEATURE(VIRTIO_BLK_F_SEG_MAX) |
 				 (read_only ? FEATURE(VIRTIO_BLK_F_RO) : 0));
-	bool open_read_only = read_only || private_copy;
-	device->fd = open(specification, (open_read_only ? O_RDONLY : O_RDWR) | O_CLOEXEC);
+	if (read_only || private_copy)
+		device->fd = open(specification, O_RDONLY | O_CLOEXEC);
+	else
+		device->fd = virtio_blk_open_for_writing(specification);
 	if (device->fd < 0)
 		die_errno("disk %s", specification);
 	device->disk.read_only = read_only;

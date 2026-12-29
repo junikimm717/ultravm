@@ -13,6 +13,7 @@
 #include "disk.h"
 #include "multiplexer.h"
 #include "process.h"
+#include "shut_down.h"
 
 // The connection to the host: a virtio serial port. The hypervisor passes on one client at a time.
 static int port = -1;
@@ -96,6 +97,8 @@ int main(int argc, char **argv)
 		return send_disk();
 	if (argc == 2 && !strcmp(argv[1], "prepare-disk"))
 		return prepare_disk();
+	if (argc == 2 && !strcmp(argv[1], "shut-down"))
+		return shut_down();
 	start_direct_service(); // before the snapshot, so that every VM has it from the start
 	port_changes = syscall(__NR_epoll_create1, 0);
 	if (!accept_next_client()) {

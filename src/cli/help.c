@@ -40,7 +40,13 @@ const char help_overview[] =
 	"  fvm forward NAME [PORT...]        reach servers in the VM from this computer\n"
 	"  fvm save NAME IMAGE               make an image from it, to start others like it\n"
 	"  fvm ls                            list these VMs\n"
-	"  fvm stop NAME\n"
+	"  fvm stop NAME                     throw it away\n"
+	"\n"
+	"A VM that also stays after it was stopped:\n"
+	"  fvm start --keep [OPTIONS] IMAGE NAME\n"
+	"  fvm stop NAME                     switch it off, but keep its disk\n"
+	"  fvm start [OPTIONS] NAME          switch it on again\n"
+	"  fvm rm NAME                       delete it\n"
 	"\n"
 	"Other:\n"
 	"  fvm image ...                     build, import, export, list and remove images\n"
@@ -74,11 +80,17 @@ const char help_run[] =
 	VM_OPTIONS;
 
 const char help_start[] =
-	"usage: fvm start [OPTIONS] IMAGE NAME\n"
+	"usage: fvm start [--keep] [OPTIONS] IMAGE NAME, or fvm start [OPTIONS] NAME\n"
 	"\n"
 	"Starts a VM that runs until 'fvm stop NAME'. Use it with fvm exec, push and pull.\n"
 	IMAGE_ARGUMENT
 	"\n"
+	"With --keep, the VM gets a disk of its own, and keeps it when it is stopped or the\n"
+	"computer is switched off. 'fvm start NAME' starts it again. Choose the options each\n"
+	"time: they are not remembered.\n"
+	"\n"
+	"  --keep         keep the disk, until 'fvm rm NAME'. It is a file that can become as\n"
+	"                 big as the size in the image's recipe. -q is not possible then\n"
 	VM_OPTIONS
 	"                 (for as long as it runs: whoever captures stderr has to wait for that)\n";
 
@@ -137,13 +149,24 @@ const char help_save[] =
 const char help_stop[] =
 	"usage: fvm stop NAME\n"
 	"\n"
-	"Ends a VM that was started with 'fvm start'. Everything in it is lost.\n";
+	"Ends a VM that was started with 'fvm start'. Everything in it is lost.\n"
+	"\n"
+	"If it was made with --keep, its disk is kept. Its programs are asked to end, and have 10\n"
+	"seconds for that. Then its disk is booted once, so that the next start is fast. This\n"
+	"starts its services, like after fvm save. See: fvm save --help\n";
+
+const char help_rm[] =
+	"usage: fvm rm NAME\n"
+	"\n"
+	"Deletes a VM that was made with 'fvm start --keep', with everything on its disk. It must\n"
+	"not be running.\n";
 
 const char help_ls[] =
 	"usage: fvm ls\n"
 	"\n"
 	"Lists the VMs that were started with 'fvm start', and whether they are still running.\n"
-	"To forget one that is dead: fvm stop NAME\n";
+	"To forget one that is dead: fvm stop NAME. Those marked as kept have a disk of their\n"
+	"own, and can be started again: fvm start NAME\n";
 
 const char help_limits[] =
 	"usage: fvm limits [vms=N] [memory=MIB]\n"

@@ -84,18 +84,17 @@ static bool is_up_to_date(const char *snapshot, const char *key_file, const char
 	       !access(snapshot, R_OK);
 }
 
-static void make_snapshot(const char *name)
+bool call_image_tool(char **arguments)
 {
 	pid_t pid = fork();
 	if (pid == 0) {
 		int null = open("/dev/null", O_RDWR);
 		dup2(null, STDIN_FILENO);
 		dup2(STDERR_FILENO, STDOUT_FILENO); // our output is for that of the command
-		run_image_tool((char *[]){"", "snap", "--if-needed", (char *)name, NULL});
+		run_image_tool(arguments);
 	}
 	int status;
-	if (pid < 0 || waitpid(pid, &status, 0) != pid || status)
-		die("could not prepare the image %s (to try again: fvm image snap %s)", name, name);
+	return pid > 0 && waitpid(pid, &status, 0) == pid && !status;
 }
 
 static bool is_snapshot_file(const char *name)
@@ -104,21 +103,52 @@ static bool is_snapshot_file(const char *name)
 	return strchr(name, '/') || (extension && extension != name && !strcmp(extension, ".snap"));
 }
 
+struct image_files {
+	char snapshot[PATH_MAX], disk[PATH_MAX], key[PATH_MAX];
+};
+
+static struct image_files *find_files(const char *directory, const char *name)
+{
+	static struct image_files files;
+	const char *home = fvm_home();
+	snprintf(files.snapshot, sizeof(files.snapshot), "%s/%s/%s.snap", home, directory, name);
+	snprintf(files.disk, sizeof(files.disk), "%s/%s/%s.ext4", home, directory, name);
+	snprintf(files.key, sizeof(files.key), "%s/%s/%s.key", home, directory, name);
+	return &files;
+}
+
 const char *find_snapshot(const char *name_or_file)
 {
 	if (is_snapshot_file(name_or_file))
 		return name_or_file;
+	const struct image_files *files = find_files(IMAGE_DIRECTORY, name_or_file);
+	char *make[] = {"", "snap", "--if-needed", (char *)name_or_file, NULL};
+	if (access(files->disk, F_OK))
+		die("no image named %s in %s (to see all: fvm image ls)", name_or_file, fvm_home());
+	if (!is_up_to_date(files->snapshot, files->key, files->disk) && !call_image_tool(make))
+		die("could not prepare the image %s (to try again: fvm image snap %s)",
+		    name_or_file, name_or_file);
+	return files->snapshot;
+}
 
-	static char snapshot[PATH_MAX];
-	const char *home = fvm_home();
-	char disk[PATH_MAX], key_file[PATH_MAX];
-	snprintf(snapshot, sizeof(snapshot), "%s/images/%s.snap", home, name_or_file);
-	snprintf(disk, sizeof(disk), "%s/images/%s.ext4", home, name_or_file);
-	snprintf(key_file, sizeof(key_file), "%s/images/%s.key", home, name_or_file);
+const char *find_kept_snapshot(const char *vm_name)
+{
+	const struct image_files *files = find_files(VM_DIRECTORY, vm_name);
+	char *make[] = {"", "prepare", (char *)vm_name, NULL};
+	if (!is_up_to_date(files->snapshot, files->key, files->disk) && !call_image_tool(make))
+		die("could not prepare the VM %s. Its disk is %s", vm_name, files->disk);
+	return files->snapshot;
+}
 
-	if (access(disk, F_OK))
-		die("no image named %s in %s (to see all: fvm image ls)", name_or_file, home);
-	if (!is_up_to_date(snapshot, key_file, disk))
-		make_snapshot(name_or_file);
-	return snapshot;
+void invalidate_snapshot(const char *disk)
+{
+	char path[PATH_MAX];
+	snprintf(path, sizeof(path), "%.*s.key", (int)(strrchr(disk, '.') - disk), disk);
+	if (unlink(path) && errno != ENOENT)
+		die("cannot delete %s: %s", path, strerror(errno));
+	*strrchr(path, '/') = '\0';
+	int directory = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (directory < 0 || fsync(directory))
+		die("cannot write to %s: %s", path, strerror(errno));
+	close(directory);
 }

@@ -38,6 +38,7 @@ counts as 8 GB: 4 GB of memory and 4 GB of disk writes. To fit more:
 
 - allow fewer disk writes: `fvm run -q 500 ...`
 - make an [image](images.md) with less `memory`
+- use VMs with `--keep`, which write to a file: only their memory counts. This is slower where disks are slow
 - or set `memory` higher than you have, or leave it out and only use `vms`. This works well as long as few VMs use all that
   they may, but then nothing guarantees it.
 

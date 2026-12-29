@@ -14,6 +14,13 @@ extern struct disk_write_budget disk_write_budget;
 // `specification` is PATH[,ro][,cow]. The options are cut off, which leaves the path.
 void virtio_blk_add(char *specification);
 
+// Cut an option such as ",ro" off the end. Returns whether it was there.
+bool virtio_blk_take_option(char *specification, const char *option);
+
+// Two VMs that write to the same file system would destroy it, so this also locks the file, for as
+// long as this process runs.
+int virtio_blk_open_for_writing(const char *path);
+
 // Make the disk writable for the guest without changing the image.
 void virtio_blk_use_private_copy(struct virtio_device *device);
 

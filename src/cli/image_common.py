@@ -25,6 +25,7 @@ if "FVM_HOME" not in os.environ:
     die("run this as: fvm image")
 HOME = Path(os.environ["FVM_HOME"]).absolute()
 IMAGES = HOME / "images"
+VMS = HOME / "vms"
 DOWNLOADS = HOME / "cache"
 WORK = HOME / "work"
 
@@ -46,6 +47,15 @@ def run(*command, **options):
 def sha256_of(path):
     with open(path, "rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def persist(path):
+    """Wait until a file or directory would survive a power failure."""
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 @contextlib.contextmanager

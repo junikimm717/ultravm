@@ -12,6 +12,7 @@ struct vm_options {
 	double patience;          // seconds to wait if the limits are reached; 0: any time
 	bool show_console;        // on our stderr
 	const char *record_ms;    // for fastvm -W; NULL: a normal VM
+	const char *own_disk;     // the VM writes to this file; NULL: to memory
 };
 
 struct vm {
@@ -41,5 +42,14 @@ int connect_directly(const char *name);
 // Writes the path of the snapshot that a VM was started from.
 void read_snapshot_path(char *path, size_t size, const char *name);
 
+// Writes the path of the disk if the VM has its own. Returns whether it does.
+bool read_disk_path(char *path, size_t size, const char *name);
+
+// Exits with a message if this cannot be the name of a VM.
+void check_vm_name(const char *name);
+
+// Without any warning for the programs in it.
 void stop_vm(const char *name);
+
+// Prints those that are running or have ended, except for ended ones with a disk of their own.
 void list_vms(void);

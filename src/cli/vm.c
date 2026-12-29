@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Starts VMs, and keeps track of those that stay running.
 //
-// Each of those has some files in a private directory: NAME.direct, a socket on which the VM
-// accepts direct connections, NAME.pid, and NAME.from, with the path of the snapshot it was started
-// from.
+// Each of those has some files in a private directory:
+//   NAME.direct  a socket on which the VM accepts direct connections
+//   NAME.pid
+//   NAME.from    the path of the snapshot it was started from
+//   NAME.disk    the path of its disk, if it writes to a file
 #define _GNU_SOURCE
 #include "vm.h"
 
@@ -69,7 +71,7 @@ static int lock_runtime_directory(void)
 	return directory;
 }
 
-static void check_name(const char *name)
+void check_vm_name(const char *name)
 {
 	size_t length = strlen(name);
 	if (!length || length > NAME_MAX_LENGTH || name[0] == '.' ||
@@ -82,7 +84,7 @@ static void check_name(const char *name)
 static struct sockaddr_un socket_address(const char *name)
 {
 	struct sockaddr_un address = {.sun_family = AF_UNIX};
-	check_name(name);
+	check_vm_name(name);
 	int length = snprintf(address.sun_path, sizeof(address.sun_path), "%s/%s.direct",
 			      runtime_directory(), name);
 	if (length >= (int)sizeof(address.sun_path))
@@ -93,7 +95,7 @@ static struct sockaddr_un socket_address(const char *name)
 
 static void vm_file_path(char *path, size_t size, const char *name, const char *extension)
 {
-	check_name(name);
+	check_vm_name(name);
 	snprintf(path, size, "%s/%s.%s", runtime_directory(), name, extension);
 }
 
@@ -108,7 +110,7 @@ static void write_vm_file(const char *name, const char *extension, const char *t
 
 static void forget_vm(const char *name)
 {
-	static const char *const extensions[] = {"direct", "pid", "from"};
+	static const char *const extensions[] = {"direct", "pid", "from", "disk"};
 	for (size_t i = 0; i < sizeof(extensions) / sizeof(*extensions); i++) {
 		char path[PATH_MAX];
 		vm_file_path(path, sizeof(path), name, extensions[i]);
@@ -132,13 +134,17 @@ struct vm_files {
 	int place;
 };
 
-// list needs room for 18 pointers. The last one is NULL.
+// list needs room for 20 pointers. The last one is NULL.
 static void list_arguments(char **list, const char *snapshot, const struct vm_files *vm_files,
 			   const struct vm_options *options)
 {
+	static char own_disk[PATH_MAX + 4];
 	const char *sandbox = getenv("FVM_SANDBOX");
+	if (options->own_disk)
+		snprintf(own_disk, sizeof(own_disk), "%s,rw", options->own_disk);
 	const char *pairs[][2] = {
 	    {"-r", snapshot},
+	    {"-d", options->own_disk ? own_disk : NULL},
 	    {"-x", vm_files->channel >= 0 ? "fd:3" : NULL},
 	    {"-V", vm_files->direct >= 0 ? "listenfd:5" : NULL},
 	    {"-n", options->network},
@@ -200,7 +206,7 @@ static struct vm start_vm(const char *snapshot, const struct vm_options *options
 			  const struct vm_files *vm_files, bool in_background)
 {
 	char program[PATH_MAX + 16];
-	char *arguments[18];
+	char *arguments[20];
 	find_hypervisor(program, sizeof(program));
 	list_arguments(arguments, snapshot, vm_files, options);
 
@@ -272,6 +278,7 @@ struct vm start_named_vm(const char *snapshot, const struct vm_options *options,
 	refuse_name_in_use(name); // again, because now it stays that way
 
 	umask(077);
+	forget_vm(name); // one that has ended may have left files
 	const struct vm_files vm_files = {
 	    .channel = -1,
 	    .direct = listen_for_clients(name),
@@ -280,6 +287,10 @@ struct vm start_named_vm(const char *snapshot, const struct vm_options *options,
 	char *full_path = realpath(snapshot, NULL);
 	write_vm_file(name, "from", full_path ? full_path : snapshot);
 	free(full_path);
+	if (options->own_disk) {
+		write_vm_file(name, "disk", options->own_disk);
+		invalidate_snapshot(options->own_disk);
+	}
 	struct vm vm = start_vm(snapshot, options, &vm_files, true);
 
 	char pid[16];
@@ -333,27 +344,38 @@ static bool is_vm_process(pid_t pid)
 	return matches;
 }
 
+static bool read_vm_file(char *text, size_t size, const char *name, const char *extension)
+{
+	char path[PATH_MAX];
+	vm_file_path(path, sizeof(path), name, extension);
+	FILE *file = fopen(path, "re");
+	if (!file)
+		return false;
+	bool has_text = fgets(text, size, file);
+	fclose(file);
+	if (has_text)
+		text[strcspn(text, "\n")] = '\0';
+	return has_text;
+}
+
 void read_snapshot_path(char *path, size_t size, const char *name)
 {
-	char file_path[PATH_MAX];
-	vm_file_path(file_path, sizeof(file_path), name, "from");
-	FILE *file = fopen(file_path, "re");
-	if (!file || !fgets(path, size, file))
+	if (!read_vm_file(path, size, name, "from"))
 		die("cannot find out which image the VM %s was started from", name);
-	path[strcspn(path, "\n")] = '\0';
-	fclose(file);
+}
+
+bool read_disk_path(char *path, size_t size, const char *name)
+{
+	return read_vm_file(path, size, name, "disk");
 }
 
 void stop_vm(const char *name)
 {
-	char pid_file[PATH_MAX];
+	char text[16];
 	int lock = lock_runtime_directory();
-	vm_file_path(pid_file, sizeof(pid_file), name, "pid");
-	FILE *file = fopen(pid_file, "r");
-	int pid;
-	if (!file || fscanf(file, "%d", &pid) != 1 || pid < 2)
-		die("no VM named %s (to see all: fvm ls)", name);
-	fclose(file);
+	int pid = read_vm_file(text, sizeof(text), name, "pid") ? atoi(text) : 0;
+	if (pid < 2)
+		die("no running VM named %s (to see all: fvm ls)", name);
 	if (is_vm_process(pid))
 		kill(pid, SIGKILL);
 	forget_vm(name);
@@ -371,10 +393,14 @@ void list_vms(void)
 		if (!extension || strcmp(extension, ".pid"))
 			continue;
 		*extension = '\0';
+		char disk[PATH_MAX];
+		bool has_disk = read_disk_path(disk, sizeof(disk), entry->d_name);
 		int connection = connect_to_vm(entry->d_name);
-		printf("%s\t%s\n", entry->d_name, connection >= 0 ? "running" : "dead");
 		if (connection >= 0)
-			close(connection);
+			printf("%s\trunning%s\n", entry->d_name, has_disk ? ", kept" : "");
+		else if (!has_disk)
+			printf("%s\tdead\n", entry->d_name);
+		close(connection);
 	}
 	closedir(directory);
 }

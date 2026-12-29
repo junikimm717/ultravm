@@ -98,6 +98,8 @@ host with the agent in the VM:
 
 - Changes to the disk are private to the VM and kept in host memory, up to a budget (`-q`, 4096 MiB). Beyond it, the guest
   gets I/O errors.
+- With `fvm start --keep`, the VM writes to its own file instead, as much as the size of its disk, and nowhere else. This is not
+  limited by `-q`. The disk may be manipulated like any other, and is only used inside VMs.
 - `pull` receives an archive that the guest made, and unpacks it with the host's `tar`, always into a new directory. The
   content can still be hostile: symbolic links that point elsewhere, build scripts, git hooks.
 - `pull` has no size limit, so a guest can fill your disk with it. `-t` limits how long it takes.

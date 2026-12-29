@@ -22,6 +22,7 @@ sys.dont_write_bytecode = True  # no __pycache__ next to the sources
 
 import forward  # noqa: E402, F401 - adds its checks
 import installation  # noqa: E402, F401 - adds its checks
+import keep  # noqa: E402, F401 - adds its checks
 import limits  # noqa: E402, F401 - adds its checks
 import parallel  # noqa: E402, F401 - adds its checks
 import save  # noqa: E402, F401 - adds its checks

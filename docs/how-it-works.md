@@ -42,6 +42,21 @@ once. So VMs have a second device, a virtio-vsock, which provides up to 64 direc
 either, and only the host can open them. Each `exec`, `push`, `pull` and `save` uses one. With `fvm forward`, so does each
 program that connects to the port, and the agent connects to the port inside the VM.
 
+## VMs that keep their disk
+
+Usually, all VMs of an image share its disk, and what one writes stays in memory until it ends. With `fvm start --keep`, a VM
+gets a copy of the disk in a file, and writes there. File systems such as btrfs and XFS can make this copy at once, because both
+files share their content until one changes. On others, such as ext4, it is a real copy: this takes a moment for
+big images, and as much space again. That is only at the beginning.
+
+The snapshot of the image fits the first start. Afterwards the disk has changed, and a snapshot that remembers an older
+state of the file system would destroy it. So `fvm` deletes the snapshot's key, the file that says what it fits, before the VM
+runs, and `fvm stop` makes a new snapshot by booting the disk. This takes one to three seconds, and longer
+if services take long to start: a server in the foreground of `/etc/rc.local` adds 5 seconds. If there was no orderly stop, for example after a power failure, the next `fvm start` does it.
+
+Whatever a program has written with `fsync` is on the computer's disk, so databases are as safe as elsewhere. Two VMs with the same
+disk would destroy it as well. That is why `fastvm` locks each disk that it writes to, and `fvm` cannot start the VM twice.
+
 ## Images and snapshots
 
 An image is a disk that works on any computer. A snapshot is the memory and processor state of a VM that was started from

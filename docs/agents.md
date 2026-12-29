@@ -26,6 +26,10 @@ the command. Changes do not come back. To get files out, or for several steps, u
     fvm pull NAME /work/dist ./result          # ./result must not exist yet
     fvm stop NAME                              # always, also after a failure
 
+Everything in it is lost when it is stopped. If the work has to go on another day, use `fvm start --keep IMAGE NAME`: its disk
+then stays after `fvm stop NAME`, and `fvm start NAME` continues. Tell the user that it exists, and that `fvm rm NAME` deletes
+it. Do not delete it yourself unless you made it and nobody needs it any more.
+
 Commands do not wait for each other, so you can run a long one and look around at the same time. Choose a NAME that nobody else
 uses, such as the project's name with a number.
 
@@ -84,12 +88,12 @@ To let others continue from what you have set up, but with fewer permissions:
 | 125 | `fvm` failed. The reason is on stderr |
 | Name lookups fail in the VM, after some seconds | It has no network. Add `-n user` to `fvm run` or `fvm start` |
 | A server takes seconds to start in a VM without network | It looks up a name first. Have it listen on `localhost`; for Python: `python3 -m http.server --bind localhost 8080` |
-| "No space left on device" | Raise `size` in the recipe, or allow more disk writes with `-q MIB` |
+| "No space left on device" | With `--keep`, the disk is full: delete something. Otherwise raise `size` in the recipe, or allow more disk writes with `-q MIB` |
 | A process is killed without a message | Probably out of memory. Raise `memory` in the recipe, and build again |
 
 ## Clean up
 
     fvm image clean                            # deletes downloads that only building needs
-    rm -r .fvm                                 # deletes all images of this project
+    rm -r .fvm                                 # deletes all images of this project, and its VMs from start --keep
 
 More: [images](images.md), [many VMs at once](many-vms.md), [security](security.md).
