@@ -14,7 +14,7 @@ export KBUILD_BUILD_USER=fvm KBUILD_BUILD_HOST=release
 
 name=fvm-$(cat /src/VERSION)-x86_64
 
-make -C /src --no-print-directory BUILD=/work/build DOWNLOADS=/dl STATIC=1
+make -C /src --no-print-directory BUILD=/work/build DOWNLOADS=/dl STATIC=1 all web
 /src/release/assemble.sh /work/build "/work/$name"
 
 cd /work

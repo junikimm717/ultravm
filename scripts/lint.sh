@@ -14,7 +14,8 @@ fix=${2:-}
 failed=()
 
 repository_files() {
-    find . \( -path ./build -o -path ./dist -o -path ./.git -o -name __pycache__ \) -prune \
+    find . \( -path ./web/vendor -o -path ./web/static/xterm \
+        -o -path ./build -o -path ./dist -o -path ./.git -o -name __pycache__ \) -prune \
         -o -type f "$@" -print0
 }
 
@@ -49,6 +50,9 @@ if [ "$fix" = --fix ]; then
     "${ruff[@]}" check "${ruff_options[@]}" "${ruff_rules[@]}" --fix-only "${python_files[@]}"
     "${ruff[@]}" format "${ruff_options[@]}" "${python_files[@]}"
     "${shfmt[@]}" -w "${shell_files[@]}"
+    if command -v gofmt >/dev/null; then
+        gofmt -w web/*.go
+    fi
     exit
 fi
 
@@ -57,6 +61,14 @@ check "ruff check" "${ruff[@]}" check "${ruff_options[@]}" "${ruff_rules[@]}" "$
 check "ruff format" "${ruff[@]}" format "${ruff_options[@]}" --check "${python_files[@]}"
 check shfmt "${shfmt[@]}" -d "${shell_files[@]}"
 check shellcheck "$tools/shellcheck" "${shell_files[@]}"
+if command -v go >/dev/null; then
+    # gofmt lists the files that it would change, but always succeeds
+    # shellcheck disable=SC2016 # the variables are for the inner shell
+    check gofmt bash -c 'changed=$(gofmt -l web/*.go); echo -n "$changed"; [ -z "$changed" ]'
+    check "go vet" go vet -C web -mod=vendor .
+else
+    echo "== Go is not installed, so web/ is only partly checked"
+fi
 check "layout and licences" python3 scripts/check-layout.py
 
 if [ ${#failed[@]} -gt 0 ]; then

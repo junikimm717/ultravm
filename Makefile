@@ -36,9 +36,20 @@ PROGRAMS := $(addprefix $(BUILD)/,fastvm fvm fvm-agent) $(IMAGE_TOOL)
 TESTS := $(BUILD)/tests
 LINT_TOOLS := $(BUILD)/lint-tools
 
+# The web server is one static program without any path of this machine in it. Its only library is
+# in web/vendor, so that building needs no network access.
+GO_BUILD := CGO_ENABLED=0 GOTOOLCHAIN=local GOCACHE=$(abspath $(BUILD))/go-cache \
+	go build -C web -mod=vendor -trimpath -buildvcs=false -ldflags "-s -w -buildid="
+WEB_SOURCES := $(wildcard web/*.go web/go.* web/static/* web/static/xterm/*)
+
 all: $(PROGRAMS) kernel ## build the programs and the kernel (default)
 
 kernel: $(BUILD)/vmlinux ## build only the kernel
+
+web: $(BUILD)/fvm-web ## build the web server. Needs Go
+
+web-dev: all ## run the web server from its source; changes to the page show after a reload
+	cd web && go run .
 
 lint: $(LINT_TOOLS)/.installed ## check formatting, layout, licences and links
 	scripts/lint.sh $(LINT_TOOLS)/bin
@@ -48,6 +59,9 @@ format: $(LINT_TOOLS)/.installed ## format all source files
 
 test: all test-programs ## run the tests in real VMs. Needs /dev/kvm and passt
 	tests/run.sh
+
+test-web: all ## test the web server, also with real VMs. Needs Go and /dev/kvm
+	cd web && go test -race -count=1 . -args -real
 
 fuzz: $(TESTS)/devices $(TESTS)/channel ## attack the device code with random input, DURATION=60 s
 	tests/fuzz/run.sh $(DURATION)
@@ -63,7 +77,7 @@ release: ## build the release in a container, into dist/
 release-check: ## build the release twice and compare the results
 	release/build.sh check
 
-install: all ## install into ~/.local, or PREFIX=...
+install: all ## install into ~/.local, or PREFIX=... With the web server if it is built
 	release/assemble.sh $(BUILD) $(BUILD)/install
 	PREFIX=$(PREFIX) $(BUILD)/install/install.sh
 
@@ -80,6 +94,9 @@ $(BUILD)/fastvm: $(VMM_SOURCES) $(VMM_HEADERS) $(BUILD)/id Makefile
 
 $(BUILD)/fvm: $(CLI_SOURCES) $(wildcard src/cli/*.h) $(BUILD)/id Makefile
 	$(CC) $(CFLAGS) $(FVM_ID) $(CLI_SOURCES) $(LDFLAGS) -o $@
+
+$(BUILD)/fvm-web: $(WEB_SOURCES) Makefile | $(BUILD)
+	$(GO_BUILD) -o $(abspath $@) .
 
 $(IMAGE_TOOL): $(BUILD)/%: src/cli/% | $(BUILD)
 	cp --remove-destination $< $@
@@ -144,6 +161,7 @@ $(LINT_TOOLS)/.installed: scripts/lint-requirements.txt | $(BUILD)
 $(BUILD) $(TESTS):
 	mkdir -p $@
 
-.PHONY: all kernel lint format test fuzz test-policy test-programs release release-check install \
+.PHONY: all kernel web web-dev test-web \
+	lint format test fuzz test-policy test-programs release release-check install \
 	clean help FORCE
 .DELETE_ON_ERROR:

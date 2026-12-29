@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
 # Install fvm into ~/.local, or into $PREFIX. Does not need root.
-# To uninstall: rm -r ~/.local/lib/fvm ~/.local/bin/fvm. Images are in ~/.local/share/fvm.
+# To uninstall: rm -r ~/.local/lib/fvm ~/.local/bin/fvm*. Images are in ~/.local/share/fvm.
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -22,13 +22,16 @@ install_files() {
     mkdir -p "$prefix/bin" "$prefix/lib"
     rm -rf "$target.new" "$target.old"
     cp -R lib "$target.new"
-    cp LICENSE README.md "$target.new/"
+    cp -R LICENSE README.md images "$target.new/"
     if [ -e "$target" ]; then
         mv "$target" "$target.old"
     fi
     mv "$target.new" "$target"
     rm -rf "$target.old"
     ln -sf ../lib/fvm/fvm "$prefix/bin/fvm"
+    if [ -e "$target/fvm-web" ]; then
+        ln -sf ../lib/fvm/fvm-web "$prefix/bin/fvm-web"
+    fi
 }
 
 check_system() {

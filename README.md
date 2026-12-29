@@ -11,8 +11,10 @@ or your system.
     fvm start dev job1                                        # a VM that stays, named job1
     fvm exec job1 -- uname -a                                 # run something in it, as often as you like
     fvm stop job1                                             # and throw it away
+    fvm run -T dev -- bash                                    # a shell to use yourself
 
-`dev` is the name of an image: a disk with Debian, compilers, Python and Node.js.
+`dev` is the name of an image: a disk with Debian, compilers, Python and Node.js. There is also `playground`, for people: it
+has editors, tools and games. `fvm-web` gives everybody who opens [a web page](docs/web.md) a terminal in such a VM.
 
 ## Install
 
@@ -28,7 +30,7 @@ From a release archive, into `~/.local` and without root:
     tar xf fvm-0.1.0-x86_64.tar.zst
     fvm-0.1.0-x86_64/install.sh
 
-Or [from source](docs/building.md): `make && make install`. To uninstall: `rm -r ~/.local/lib/fvm ~/.local/bin/fvm`, and
+Or [from source](docs/building.md): `make && make install`. To uninstall: `rm -r ~/.local/lib/fvm ~/.local/bin/fvm*`, and
 `~/.local/share/fvm` for the images.
 
 Then get an image. Either build the one that is included (in the directory you unpacked), which downloads Debian packages and takes a minute or more, or
@@ -101,6 +103,7 @@ On a laptop with a Ryzen AI 9 HX 370, 100 VMs started at once from the numpy sna
 ## More
 
 - [How it works](docs/how-it-works.md), including what the VM lacks compared to a real computer
+- [Web terminal](docs/web.md): give others a VM in their browser
 - [Images](docs/images.md): write, build, share
 - [Security](docs/security.md), [performance](docs/performance.md)
 - [Using the hypervisor directly](docs/hypervisor.md), for example to take a snapshot of your own program

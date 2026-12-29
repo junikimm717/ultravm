@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# A friendly place to try things out in a terminal: editors, languages, tools and a few toys.
+# This is what the web terminal in web/ gives to its visitors.
+
+# Debian 13 "trixie". setup.sh pins the date of the package archive.
+base   = docker.io/library/debian@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+size   = 6G
+memory = 1024
+cpus   = 2

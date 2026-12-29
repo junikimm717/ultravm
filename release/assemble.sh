@@ -17,6 +17,9 @@ for program in fastvm fvm fvm-agent; do
     strip -o "$destination/lib/$program" "$build/$program"
 done
 cp "$build/vmlinux" "$build/fvm-image" "$build"/image_* "$destination/lib/"
+if [ -e "$build/fvm-web" ]; then
+    cp "$build/fvm-web" "$destination/lib/"
+fi
 cp "$build/id" "$destination/lib/VERSION"
 cp release/install.sh "$destination/"
 

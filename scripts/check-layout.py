@@ -32,6 +32,7 @@ tests/*.py tests/*.sh
 tests/fuzz/*.c tests/fuzz/*.h tests/fuzz/*.py tests/fuzz/*.sh
 tests/guests/*.c tests/guests/*.py tests/guests/*.sh
 tests/sandbox/*.c tests/sandbox/*.h tests/sandbox/*.py tests/sandbox/*.sh
+web/*.go web/go.mod web/go.sum web/static/* web/testdata/*
 """.split()
 
 # Symbolic links to AGENTS.md, for coding agents that look for another name
@@ -40,9 +41,12 @@ CLAUDE.md GEMINI.md QWEN.md .clinerules .cursorrules .goosehints .windsurfrules
 .github/copilot-instructions.md .junie/guidelines.md
 """.split()
 
+# Code of others, unchanged: a library for WebSockets, and the terminal for the page
+THIRD_PARTY = {ROOT / "web/vendor", ROOT / "web/static/xterm"}
+
 # Files without a comment syntax, or whose format somebody else defines
 NO_LICENCE = {".clang-format", ".editorconfig", ".gitignore", "LICENSE", "VERSION"}
-NO_LICENCE |= {"release/date", "release/sources.sha256"}
+NO_LICENCE |= {"release/date", "release/sources.sha256", "web/go.sum"}
 NO_LICENCE_SUFFIXES = {".md", ".patch"}
 FREE_LINE_LENGTH_SUFFIXES = {".md", ".patch"}
 # The name of a base image with its checksum is longer than a line, and cannot be split.
@@ -51,6 +55,7 @@ FREE_LINE_LENGTH_NAMES = {"LICENSE", "recipe"}
 LICENCE = "SPDX-License-Identifier: GPL-2.0-only"
 MAX_COLUMNS = 100
 TAB_WIDTH = 8
+GO_TAB_WIDTH = 4
 # CONTRIBUTING.md says "about 500" and "about 60". These are the points where it is no longer about.
 MAX_FILE_LINES = 550
 MAX_FUNCTION_LINES = 70
@@ -75,7 +80,7 @@ def ignored_directories():
 
 def repository_files(directory, ignored):
     for path in sorted(directory.iterdir()):
-        if path.name in ignored or path in RELEASE_FILES:
+        if path.name in ignored or path in RELEASE_FILES or path in THIRD_PARTY:
             continue
         if path.is_dir() and not path.is_symlink():
             yield from repository_files(path, ignored)
@@ -85,7 +90,7 @@ def repository_files(directory, ignored):
 
 def language(path, lines):
     """Return "c", "python", "bash", "sh" or None."""
-    by_suffix = {".c": "c", ".h": "c", ".py": "python"}
+    by_suffix = {".c": "c", ".h": "c", ".py": "python", ".go": "go"}
     if path.suffix in by_suffix:
         return by_suffix[path.suffix]
     first = lines[0] if lines else ""
@@ -120,20 +125,21 @@ def check_licence(checker, path, lines):
     name = path.relative_to(ROOT).as_posix()
     if name in NO_LICENCE or path.suffix in NO_LICENCE_SUFFIXES:
         return
-    at = 1 if lines and lines[0].startswith("#!") else 0
+    at = 1 if lines and lines[0].startswith(("#!", "<!DOCTYPE")) else 0
     if len(lines) <= at or LICENCE not in lines[at]:
         checker.report(path, at + 1, f"this line must be a comment with {LICENCE}")
         return
     description = lines[at + 1] if len(lines) > at + 1 else ""
-    if not description.startswith(("#", "//", "/*", " *", '"""')):
+    if not description.startswith(("#", "//", "/*", " *", "<!--", '"""')):
         checker.report(path, at + 2, "this line must be a comment that says what the file is")
 
 
 def check_length(checker, path, lines, is_code):
     if path.name in FREE_LINE_LENGTH_NAMES or path.suffix in FREE_LINE_LENGTH_SUFFIXES:
         return
+    tab_width = GO_TAB_WIDTH if path.suffix == ".go" else TAB_WIDTH
     for number, line in enumerate(lines, 1):
-        columns = len(line.expandtabs(TAB_WIDTH))
+        columns = len(line.expandtabs(tab_width))
         if columns > MAX_COLUMNS:
             checker.report(path, number, f"{columns} columns, the limit is {MAX_COLUMNS}")
     if is_code and len(lines) > MAX_FILE_LINES:
@@ -159,6 +165,16 @@ def c_functions(lines):
             start = 0
 
 
+def go_functions(lines):
+    name = None
+    for number, line in enumerate(lines, 1):
+        if match := re.match(r"func (?:\([^)]*\) )?(\w+)", line):
+            name, start = match[1], number
+        elif line == "}" and name:
+            yield name, start, number
+            name = None
+
+
 def shell_functions(lines):
     name = None
     for number, line in enumerate(lines, 1):
@@ -178,6 +194,8 @@ def check_functions(checker, path, lines, kind):
             return
     elif kind == "c":
         functions = c_functions(lines)
+    elif kind == "go":
+        functions = go_functions(lines)
     else:
         functions = shell_functions(lines)
     for name, start, end in functions:

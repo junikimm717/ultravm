@@ -9,6 +9,7 @@ The rules that keep this repository readable. `make lint` enforces the ones a ma
 | `src/vmm/` | `fastvm`, the program that runs one virtual machine. One `.c` file per topic, shared declarations in headers |
 | `src/cli/` | `fvm`, the command people use, and `fvm-image`, which it calls to manage images |
 | `src/agent/` | the program inside the VM that runs commands for `fvm` |
+| `web/` | `fvm-web`, the server and page that give visitors a terminal in a VM. `web/vendor/` and `web/static/xterm/` are the code of others: never edit them |
 | `kernel/` | the Linux configuration, and our patches to Linux |
 | `images/NAME/` | recipes for VM images |
 | `tests/` | everything that answers "does it work?" |
@@ -39,7 +40,7 @@ because each tool looks for its own name.
 - **Do not repeat yourself across files.** Compiler flags live in the `Makefile`, pinned versions in one place each.
 - **Errors tell the user what to do.** Say what failed, on what, and what helps.
 - In C: `#pragma once`, `NULL` for null pointers, `sizeof(x)` with parentheses.
-- C is formatted by `clang-format`, Python by `ruff`, shell by `shfmt`. Shell scripts start with `set -euo pipefail` and pass
+- C is formatted by `clang-format`, Go by `gofmt`, Python by `ruff`, shell by `shfmt`. Shell scripts start with `set -euo pipefail` and pass
   `shellcheck`. If a shell script needs functions with state, arrays of arrays or parsing, write it in Python.
 - Every source file starts with a licence line (`SPDX-License-Identifier: GPL-2.0-only`) and one sentence saying what it is.
 
@@ -77,4 +78,4 @@ The guest is hostile, always. In `src/vmm/`:
     make lint       # formatting, layout, licences, links
     make test       # runs real virtual machines, takes about a minute
 
-After changes to `src/vmm/` also run `make fuzz`.
+After changes to `src/vmm/` also run `make fuzz`, and after changes to `web/` also `make test-web`.

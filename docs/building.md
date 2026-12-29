@@ -5,6 +5,7 @@ For people who build from source, or publish a release.
 ## For yourself
 
     make                  # builds everything into build/, with your compiler; use it as build/fvm
+    make web              # also builds the web server, which needs Go 1.24 or newer
     make install          # installs it for your user
     make test             # runs real VMs, takes about a minute
     make clean

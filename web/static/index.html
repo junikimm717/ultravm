@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<!-- The page: a bar at the top, the terminal, and a message for when there is none. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <meta name="description" content="Your own throw-away Linux computer, in the browser.">
+    <title>Playground</title>
+    <link rel="icon" href="icon.svg">
+    <link rel="stylesheet" href="xterm/xterm.css">
+    <link rel="stylesheet" href="style.css">
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1>Playground</h1>
+      <p id="status" role="status" data-state="starting">starting</p>
+      <p id="time" title="Then this computer is switched off" hidden></p>
+      <button id="toggle" type="button" aria-expanded="false" aria-controls="performance">
+        Performance
+      </button>
+      <button id="restart" type="button" title="Throw this computer away and get a new one">
+        New computer
+      </button>
+    </header>
+    <dl id="performance" hidden>
+      <div><dt>Started in</dt><dd id="start">–</dd></div>
+      <div title="100% is one processor core"><dt>CPU</dt><dd id="cpu">–</dd></div>
+      <div title="What it takes on the server"><dt>Memory</dt><dd id="memory">–</dd></div>
+      <div><dt>Typed</dt><dd id="typed">–</dd></div>
+      <div><dt>Printed</dt><dd id="printed">–</dd></div>
+    </dl>
+    <main>
+      <div id="terminal"></div>
+      <section id="notice" aria-live="polite" hidden>
+        <p id="reason"></p>
+        <button id="again" type="button">Start a new one</button>
+      </section>
+      <noscript><p>The terminal needs JavaScript.</p></noscript>
+    </main>
+  </body>
+</html>

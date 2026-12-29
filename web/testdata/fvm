@@ -1,0 +1,6 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Stands in for fvm in the tests of the web server: runs the shell right here, without a VM.
+set -euo pipefail
+
+exec env PS1='$ ' HOME=/nonexistent HISTFILE= bash --norc --noprofile -i

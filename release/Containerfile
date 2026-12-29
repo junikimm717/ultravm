@@ -13,5 +13,6 @@ RUN rm -f /etc/apt/sources.list.d/* \
         "debian-security/$ARCHIVE_DATE trixie-security main" > /etc/apt/sources.list \
  && apt-get update -qq \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-        bc bison cpio file flex gcc libc6-dev libelf-dev libssl-dev make patch perl python3 \
+        bc bison cpio file flex gcc \
+        golang-go libc6-dev libelf-dev libssl-dev make patch perl python3 \
         xz-utils zstd
