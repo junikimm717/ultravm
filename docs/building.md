@@ -6,12 +6,22 @@ For people who build from source, or publish a release.
 
     make                  # builds everything into build/, with your compiler; use it as build/fvm
     make web              # also builds the web server, which needs Go 1.24 or newer
-    make install          # installs it for your user
+    make install          # installs it for your user, in ~/.local
     make test             # runs real VMs, takes about a minute
     make clean
 
 The first build downloads the source of Linux, checks it, applies [our patches](../kernel/patches/) and compiles it. The tests
 need `/dev/kvm`, `passt` and internet access. `make help` lists all targets.
+
+### Other directories
+
+    make install PREFIX=/opt/fvm                    # /opt/fvm/bin and /opt/fvm/lib/fvm
+    make install PREFIX=/usr LIBDIR=/usr/libexec    # the commands in /usr/bin, the rest in /usr/libexec/fvm
+    make install PREFIX=/usr DESTDIR=./package      # for a package: ./package/usr/bin and so on
+    make uninstall PREFIX=/opt/fvm                  # with the same directories as before
+
+You can move an installation later, as long as `bin` and `lib` stay together. For directories that need root, run `make` and
+`make web` first as yourself. The `install.sh` of a release takes the same as options, such as `--prefix=/opt/fvm`.
 
 ## For others
 

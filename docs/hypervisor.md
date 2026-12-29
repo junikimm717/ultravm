@@ -4,7 +4,7 @@ For people who want to boot their own disk, or take a snapshot of their own prog
 instead: it does all of this for you.
 
 `fastvm` is one program that runs one virtual machine. It needs no privileges besides access to `/dev/kvm`. After `make`, it
-is in `build/`, together with the kernel. An installed copy is in `~/.local/lib/fvm/`.
+is in `build/`, together with the kernel. An installed copy is in `~/.local/lib/fvm/`, or below the `--prefix` that you chose.
 
 ## Boot a disk
 

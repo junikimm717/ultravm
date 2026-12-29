@@ -1,12 +1,30 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Install fvm into ~/.local, or into $PREFIX. Does not need root.
-# To uninstall: rm -r ~/.local/lib/fvm ~/.local/bin/fvm*. Images are in ~/.local/share/fvm.
+# Installs fvm from the directory that this script is in, or removes it again. See usage().
 set -euo pipefail
 
-cd "$(dirname "$0")"
-prefix=${PREFIX:-$HOME/.local}
-target=$prefix/lib/fvm
+usage() {
+    cat <<'EOF'
+usage: install.sh [OPTIONS]
+
+Installs fvm. Only needs root for directories that you may not write to.
+
+  --prefix=DIR    install below this directory (default: ~/.local)
+  --bindir=DIR    for the commands fvm and fvm-web, which are links (default: PREFIX/bin)
+  --libdir=DIR    for everything else, in a subdirectory fvm (default: PREFIX/lib)
+  --uninstall     remove what an installation with the same directories has put there.
+                  Images and settings stay
+  --help
+
+For packages: if the environment variable DESTDIR is set, everything is put below that directory
+instead of /, but works only after it has been moved to its place.
+EOF
+}
+
+die() {
+    echo "install.sh: $*" >&2
+    exit 1
+}
 
 note() {
     echo "  note: $*"
@@ -16,22 +34,89 @@ have() {
     command -v "$1" >/dev/null || [ -x "/usr/sbin/$1" ] || [ -x "/sbin/$1" ]
 }
 
+parse_options() {
+    local name value
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --prefix=* | --bindir=* | --libdir=*)
+                name=${1%%=*} value=${1#*=}
+                ;;
+            --prefix | --bindir | --libdir)
+                name=$1 value=${2:-}
+                shift
+                ;;
+            --uninstall)
+                action=uninstall
+                shift
+                continue
+                ;;
+            --help | -h)
+                usage
+                exit
+                ;;
+            *) die "unknown option $1 (to see all: --help)" ;;
+        esac
+        [ -n "$value" ] || die "$name needs a directory"
+        value=$(realpath -ms -- "$value") # relative to where the user is
+        case $name in
+            --prefix) prefix=$value ;;
+            --bindir) bindir=$value ;;
+            --libdir) libdir=$value ;;
+        esac
+        shift
+    done
+}
+
+# Fails if we would replace or delete something that is not ours.
+check_directories() {
+    local program
+    if [ -e "$target" ] && [ ! -e "$target/fastvm" ]; then
+        die "$target exists, but is not an installation of fvm"
+    fi
+    for program in "${commands[@]}"; do
+        if [ "$bin/$program" = "$target" ]; then
+            die "--bindir and --libdir must be different"
+        fi
+        # -L finds links that lead nowhere
+        if [ -e "$bin/$program" ] || [ -L "$bin/$program" ] && ! is_our_link "$bin/$program"; then
+            die "$bin/$program exists, but does not belong to the fvm in $target"
+        fi
+    done
+}
+
+is_our_link() {
+    [ -L "$1" ] && [ "$(realpath -m -- "$1")" = "$(realpath -m -- "$target/$(basename "$1")")" ]
+}
+
+remove_links() {
+    local program
+    for program in "${commands[@]}"; do
+        if is_our_link "$bin/$program"; then
+            rm "$bin/$program"
+        fi
+    done
+}
+
 # Copy first and then rename, so that an interrupted copy does not break an installed version.
 install_files() {
-    sha256sum -c --quiet SHA256SUMS
-    mkdir -p "$prefix/bin" "$prefix/lib"
+    local program
+    (cd "$source" && sha256sum -c --quiet SHA256SUMS)
+    mkdir -p "$bin" "$(dirname "$target")"
     rm -rf "$target.new" "$target.old"
-    cp -R lib "$target.new"
-    cp -R LICENSE README.md images "$target.new/"
+    cp -R "$source/lib" "$target.new"
+    cp -R "$source"/{LICENSE,README.md,images} "$target.new/"
     if [ -e "$target" ]; then
         mv "$target" "$target.old"
     fi
     mv "$target.new" "$target"
     rm -rf "$target.old"
-    ln -sf ../lib/fvm/fvm "$prefix/bin/fvm"
-    if [ -e "$target/fvm-web" ]; then
-        ln -sf ../lib/fvm/fvm-web "$prefix/bin/fvm-web"
-    fi
+    remove_links
+    for program in "${commands[@]}"; do
+        if [ -e "$target/$program" ]; then
+            # Relative, so that the whole prefix can be moved
+            ln -sr "$target/$program" "$bin/$program"
+        fi
+    done
 }
 
 check_system() {
@@ -50,11 +135,37 @@ check_system() {
         have "$tool" || note "$tool is not installed. 'fvm image' needs it"
     done
     case ":$PATH:" in
-        *":$prefix/bin:"*) ;;
-        *) note "$prefix/bin is not in your PATH" ;;
+        *":$bindir:"*) ;;
+        *) note "$bindir is not in your PATH" ;;
     esac
 }
 
+action=install
+prefix=$HOME/.local
+bindir=
+libdir=
+parse_options "$@"
+bindir=${bindir:-$prefix/bin}
+libdir=${libdir:-$prefix/lib}
+
+source=$(dirname "$(realpath "$0")")
+commands=(fvm fvm-web)
+stage=${DESTDIR:+$(realpath -ms -- "$DESTDIR")}
+bin=$stage$bindir
+target=$stage$libdir/fvm
+umask 022 # an installation by root is for everybody
+check_directories
+
+if [ "$action" = uninstall ]; then
+    [ -e "$target" ] || die "there is no fvm in $target"
+    remove_links
+    rm -r "$target"
+    echo "removed fvm from $target. Images are still in ~/.local/share/fvm, limits in ~/.config/fvm"
+    exit
+fi
+[ -e "$source/SHA256SUMS" ] || die "this is not an unpacked release. From source: make install"
 install_files
-echo "installed fvm $(cat lib/VERSION) in $prefix"
-check_system
+echo "installed fvm $(cat "$source/lib/VERSION") in $target, commands in $bin"
+if [ -z "$stage" ]; then
+    check_system
+fi

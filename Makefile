@@ -3,7 +3,11 @@
 
 BUILD ?= build
 DOWNLOADS ?= $(BUILD)/dl
+# Where "make install" puts things. DESTDIR, for packages, goes in front of all of them.
 PREFIX ?= $(HOME)/.local
+BINDIR ?= $(PREFIX)/bin
+LIBDIR ?= $(PREFIX)/lib
+INSTALL_OPTIONS = --prefix="$(PREFIX)" --bindir="$(BINDIR)" --libdir="$(LIBDIR)"
 # How long "make fuzz" runs, in seconds
 DURATION ?= 60
 
@@ -77,9 +81,12 @@ release: ## build the release in a container, into dist/
 release-check: ## build the release twice and compare the results
 	release/build.sh check
 
-install: all ## install into ~/.local, or PREFIX=... With the web server if it is built
+install: all ## install into ~/.local, or PREFIX=... BINDIR=... LIBDIR=...
 	release/assemble.sh $(BUILD) $(BUILD)/install
-	PREFIX=$(PREFIX) $(BUILD)/install/install.sh
+	DESTDIR="$(DESTDIR)" $(BUILD)/install/install.sh $(INSTALL_OPTIONS)
+
+uninstall: ## remove what "make install" with the same directories has installed
+	DESTDIR="$(DESTDIR)" release/install.sh --uninstall $(INSTALL_OPTIONS)
 
 clean: ## empty build/, except for downloads
 	find $(BUILD) -mindepth 1 -maxdepth 1 ! -name dl -exec rm -rf {} +

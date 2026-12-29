@@ -22,7 +22,7 @@ type installation struct {
 
 var neededPrograms = []string{"fvm", "fastvm", "vmlinux", "fvm-image"}
 
-// Where the programs are inside of: themselves, an unpacked release, ~/.local, the repository.
+// Where the programs are inside of: themselves, an unpacked release, a --prefix, the repository.
 var programDirectories = []string{".", "lib", "lib/fvm", "build"}
 
 func (i installation) fvm() string { return filepath.Join(i.directory, "fvm") }

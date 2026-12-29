@@ -19,6 +19,7 @@ import time
 
 sys.dont_write_bytecode = True  # no __pycache__ next to the sources
 
+import installation  # noqa: E402, F401 - adds its checks
 import limits  # noqa: E402, F401 - adds its checks
 import terminal  # noqa: E402, F401 - adds its checks
 from harness import (  # noqa: E402

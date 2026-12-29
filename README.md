@@ -30,8 +30,12 @@ From a release archive, into `~/.local` and without root:
     tar xf fvm-0.1.0-x86_64.tar.zst
     fvm-0.1.0-x86_64/install.sh
 
-Or [from source](docs/building.md): `make && make install`. To uninstall: `rm -r ~/.local/lib/fvm ~/.local/bin/fvm*`, and
-`~/.local/share/fvm` for the images.
+Or [from source](docs/building.md): `make && make install`. To install somewhere else, for example for all users of the computer:
+
+    sudo fvm-0.1.0-x86_64/install.sh --prefix=/usr/local
+
+`--help` shows the other options. To uninstall, add `--uninstall` to the same command. This keeps your images, which are in
+`~/.local/share/fvm`. Each user has their own.
 
 Then get an image. Either build the one that is included (in the directory you unpacked), which downloads Debian packages and takes a minute or more, or
 import a file that somebody you trust gave you:

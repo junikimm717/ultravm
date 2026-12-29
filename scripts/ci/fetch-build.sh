@@ -21,5 +21,5 @@ gh run download "$run" --name fvm-release --dir dist
 (cd dist && sha256sum -c ./*.sha256)
 mkdir -p build/ci/unpacked
 tar -C build/ci/unpacked --strip-components=1 -xf dist/fvm-*.tar.zst
-PREFIX=$PWD/build/ci build/ci/unpacked/install.sh
+build/ci/unpacked/install.sh --prefix=build/ci
 build/ci/bin/fvm version | tee -a "$GITHUB_STEP_SUMMARY"
