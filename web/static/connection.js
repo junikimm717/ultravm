@@ -36,8 +36,6 @@ export class Session {
   #retry = 0; // timer
   #attempts = 0;
   #lostAt = 0;
-  #createdAt = performance.now();
-  #connectMs = 0;
   #grace = 30_000; // ms. The server says how long it really is
 
   // on.output(bytes, whenShown), on.running(secondsLeft), on.lost(), on.sample(sample),
@@ -176,7 +174,7 @@ export class Session {
         this.#sendInput();
         break;
       case "measure":
-        this.#send({ type: "timing", connectMs: this.#connectMs, ...this.#on.timing() });
+        this.#send({ type: "timing", ...this.#on.timing() });
         break;
       case "performance":
         this.#on.sample(message.sample);
@@ -190,7 +188,6 @@ export class Session {
 
   #start(message) {
     this.#socket.isGreeted = true;
-    this.#connectMs ||= performance.now() - this.#createdAt;
     this.#token = message.session;
     this.#grace = message.grace_s * 1000;
     this.#silenceLimit = message.heartbeat_s * SILENT_HEARTBEATS * 1000;

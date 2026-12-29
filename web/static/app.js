@@ -3,8 +3,6 @@
 
 import { Session } from "./connection.js";
 import { Timing } from "./timing.js";
-import { FitAddon } from "./xterm/addon-fit.mjs";
-import { Terminal } from "./xterm/xterm.mjs";
 
 const TIME_IS_SHORT = 120; // seconds
 
@@ -12,37 +10,10 @@ const page = Object.fromEntries(
   [...document.querySelectorAll("[id]")].map((element) => [element.id, element]),
 );
 
-const terminal = new Terminal({
-  cursorBlink: true,
-  fontFamily: 'ui-monospace, "Cascadia Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace',
-  fontSize: 14,
-  scrollback: 5000,
-  theme: {
-    background: "#14171c",
-    foreground: "#d7dce4",
-    cursor: "#7fd88f",
-    selectionBackground: "#3b4656",
-    black: "#2c323c",
-    red: "#e88388",
-    green: "#7fd88f",
-    yellow: "#e5c07b",
-    blue: "#71aef2",
-    magenta: "#c792ea",
-    cyan: "#66c2cd",
-    white: "#c5ccd6",
-    brightBlack: "#6b7484",
-    brightRed: "#f2a0a4",
-    brightGreen: "#a1e6ad",
-    brightYellow: "#f0d399",
-    brightBlue: "#95c4f7",
-    brightMagenta: "#d9b0f3",
-    brightCyan: "#8ed6df",
-    brightWhite: "#ffffff",
-  },
-});
-const fit = new FitAddon();
 const encoder = new TextEncoder();
 
+let terminal = null; // while its code still loads
+let waiting = []; // output that came before that
 let session = null;
 let timing = null;
 let clock = 0;
@@ -59,7 +30,13 @@ function typeKeys(bytes) {
 }
 
 function size() {
-  return { rows: terminal.rows, columns: terminal.cols };
+  if (terminal) {
+    return { rows: terminal.rows, columns: terminal.cols };
+  }
+  // Close to what it will be. The VM hears about the difference later.
+  const { clientWidth, clientHeight } = page.terminal;
+  const rows = Math.floor(clientHeight / 19) || 24;
+  return { rows, columns: Math.floor(clientWidth / 8.5) || 80 };
 }
 
 function startClock(seconds) {
@@ -82,7 +59,9 @@ function finish(reason) {
   clearInterval(clock);
   page.time.hidden = true;
   show("ended");
-  terminal.options.cursorBlink = false;
+  if (terminal) {
+    terminal.options.cursorBlink = false;
+  }
   page.reason.textContent = reason;
   page.notice.hidden = false;
   page.again.focus();
@@ -112,7 +91,15 @@ function togglePerformance() {
   page.performance.hidden = !isWanted;
   page.toggle.setAttribute("aria-expanded", String(isWanted));
   session?.watch(isWanted);
-  terminal.focus();
+  terminal?.focus();
+}
+
+function print(bytes, whenShown) {
+  if (terminal) {
+    terminal.write(bytes, whenShown);
+  } else {
+    waiting.push([bytes, whenShown]);
+  }
 }
 
 function start() {
@@ -121,26 +108,32 @@ function start() {
   page.time.hidden = true;
   clearInterval(clock);
   hasTyped = false;
+  waiting = [];
   show("starting");
-  terminal.reset();
-  terminal.options.cursorBlink = true;
-  fit.fit();
-  terminal.focus();
+  if (terminal) {
+    terminal.reset();
+    terminal.options.cursorBlink = true;
+    terminal.focus();
+  }
 
   const current = new Timing(timing === null);
   timing = current;
+  if (terminal) {
+    current.pageIsReady();
+  }
   const url = new URL("terminal", location.href);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   session = new Session(url.href, size(), {
     output: (bytes, whenShown) => {
       const { shown } = current.output();
-      terminal.write(bytes, () => {
+      print(bytes, () => {
         shown();
         whenShown();
       });
     },
     timing: () => current.values(),
     running: (secondsLeft) => {
+      current.isConnected();
       show("running");
       startClock(secondsLeft);
     },
@@ -151,27 +144,25 @@ function start() {
   session.watch(!page.performance.hidden);
 }
 
-terminal.loadAddon(fit);
-terminal.open(page.terminal);
-terminal.onData((text) => {
-  timing.typed(text);
-  typeKeys(encoder.encode(text));
-});
-terminal.onBinary((text) => typeKeys(Uint8Array.from(text, (byte) => byte.charCodeAt(0))));
-terminal.onResize(() => session?.resize(size()));
-terminal.attachCustomKeyEventHandler((event) => {
-  // Ctrl-C belongs to the program in the terminal, so copying needs another key
-  const isCopy = event.ctrlKey && event.shiftKey && event.code === "KeyC";
-  if (isCopy && terminal.hasSelection()) {
-    event.preventDefault();
-    if (event.type === "keydown") {
-      navigator.clipboard?.writeText(terminal.getSelection());
-    }
-    return false;
+async function loadTerminal() {
+  const { createTerminal } = await import("./terminal.js");
+  terminal = createTerminal(page.terminal, {
+    text: (text) => {
+      timing.typed(text);
+      typeKeys(encoder.encode(text));
+    },
+    bytes: typeKeys,
+    resized: () => session?.resize(size()),
+  });
+  timing.pageIsReady();
+  session?.resize(size());
+  for (const [bytes, whenShown] of waiting) {
+    terminal.write(bytes, whenShown);
   }
-  return true;
-});
-new ResizeObserver(() => fit.fit()).observe(page.terminal);
+  waiting = [];
+  terminal.focus();
+}
+
 page.toggle.addEventListener("click", togglePerformance);
 page.restart.addEventListener("click", start);
 page.again.addEventListener("click", start);
@@ -191,3 +182,8 @@ window.addEventListener("online", () => session?.check());
 document.addEventListener("visibilitychange", () => session?.check());
 
 start();
+loadTerminal().catch((error) => {
+  console.error(error);
+  session?.leave();
+  finish("This page could not be loaded completely. Please reload it.");
+});

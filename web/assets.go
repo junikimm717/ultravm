@@ -9,19 +9,25 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
 	"io"
 	"io/fs"
 	"log"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 )
 
 //go:embed static
 var embedded embed.FS
+
+var compressed sync.Map // from the version and path of a file to its contents
 
 const (
 	pageName = "index.html"
@@ -92,5 +98,31 @@ func serveAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	w.Header().Set("Vary", "Accept-Encoding")
+	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		serveCompressed(w, files, path, version)
+		return
+	}
 	http.ServeFileFS(w, r, files, path)
+}
+
+// serveCompressed matters where the server's upload is slow, as at home.
+func serveCompressed(w http.ResponseWriter, files fs.FS, path, version string) {
+	key := version + "/" + path
+	data, isKnown := compressed.Load(key)
+	if !isKnown {
+		plain, err := fs.ReadFile(files, path)
+		if err != nil {
+			http.Error(w, "cannot read the file", http.StatusInternalServerError)
+			return
+		}
+		var buffer bytes.Buffer
+		writer := gzip.NewWriter(&buffer)
+		writer.Write(plain) // writing to memory does not fail
+		writer.Close()
+		data, _ = compressed.LoadOrStore(key, buffer.Bytes())
+	}
+	w.Header().Set("Content-Type", mime.TypeByExtension(filepath.Ext(path)))
+	w.Header().Set("Content-Encoding", "gzip")
+	w.Write(data.([]byte))
 }

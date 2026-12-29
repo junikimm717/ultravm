@@ -11,6 +11,12 @@
     <link rel="icon" href="assets/icon.svg">
     <link rel="stylesheet" href="assets/xterm/xterm.css">
     <link rel="stylesheet" href="assets/style.css">
+    <!-- All at once, instead of one after the other when the first turns out to need the next -->
+    <link rel="modulepreload" href="assets/connection.js">
+    <link rel="modulepreload" href="assets/timing.js">
+    <link rel="modulepreload" href="assets/terminal.js">
+    <link rel="modulepreload" href="assets/xterm/addon-fit.mjs">
+    <link rel="modulepreload" href="assets/xterm/xterm.mjs">
     <script type="module" src="assets/app.js"></script>
   </head>
   <body>

@@ -18,10 +18,14 @@ const longestTiming = 10 * time.Minute
 
 // browserTiming is what the browser measures, in milliseconds. Zero means not known (yet).
 type browserTiming struct {
-	PageMs    float64 // from opening the page until its code runs; not for later VMs of a page
-	ConnectMs float64 // from then until the server has answered
-	ReadyMs   float64 // from opening the page, or asking for a new VM, until there is a prompt
-	KeyMs     float64 // from a key press until it shows; median of the last ones
+	// All from opening the page, or from asking for another VM. Page and connection load at the
+	// same time, so these do not add up.
+	DocumentMs float64 // until the page itself has arrived; not for another VM
+	PageMs     float64 // until its code has loaded and the terminal shows
+	ConnectMs  float64 // until the server has answered on the new connection
+	ReadyMs    float64 // until there is a prompt
+
+	KeyMs float64 // from a key press until it shows; median of the last ones
 }
 
 type latency struct {
@@ -69,7 +73,7 @@ func (l *latency) answered(timing browserTiming) {
 	}
 	l.network, l.askedAt = time.Since(l.askedAt), time.Time{}
 	for _, value := range []*float64{
-		&timing.PageMs, &timing.ConnectMs, &timing.ReadyMs, &timing.KeyMs,
+		&timing.DocumentMs, &timing.PageMs, &timing.ConnectMs, &timing.ReadyMs, &timing.KeyMs,
 	} {
 		*value = min(max(*value, 0), float64(longestTiming.Milliseconds()))
 	}
@@ -111,6 +115,7 @@ func (l *latency) describe(e *event) {
 	if !l.askedAt.IsZero() {
 		network = max(network, time.Since(l.askedAt)) // it is at least that slow by now
 	}
+	e.DocumentMs = l.browser.DocumentMs
 	e.PageMs, e.ConnectMs = l.browser.PageMs, l.browser.ConnectMs
 	e.ReadyMs, e.KeyMs = l.browser.ReadyMs, l.browser.KeyMs
 	e.NetworkMs, e.VMMs = milliseconds(network), milliseconds(l.vm)

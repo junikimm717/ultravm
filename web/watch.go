@@ -105,9 +105,9 @@ func (w *watcher) table() string {
 		*s.VMs, s.MaxVMs, plain, s.AvailableMiB, *s.Load, s.Time.Local().Format(time.TimeOnly))
 	fmt.Fprintf(&out, "ready after: %s   typing delay: %s\n\n",
 		summary(w.readyMs), summary(w.currentKeyMs()))
-	fmt.Fprintf(&out, "%s%22s%26s%38s%s\n", bold, "", "TYPING DELAY", "READY AFTER", plain)
-	fmt.Fprintf(&out, "%5s %8s %7s %8s %8s %8s %9s %8s %8s %8s %6s %6s %9s\n",
-		"VM", "running", "breaks", "total", "network", "VM", "total", "page", "connect", "VM",
+	fmt.Fprintf(&out, "%s%22s%27s%45s%s\n", bold, "", "TYPING DELAY", "READY AFTER", plain)
+	fmt.Fprintf(&out, "%5s %8s %7s%s%s %6s %6s %9s\n", "VM", "running", "breaks",
+		cells("total", "network", "VM"), cells("total", "document", "page", "connect", "VM"),
 		"CPU %", "MiB", "output/s")
 	for _, number := range slices.Sorted(maps.Keys(w.vms)) {
 		vm := w.vms[number]
@@ -132,10 +132,19 @@ func (vm *watchedVM) row() string {
 		network = "away"
 	}
 	running := time.Duration(e.UptimeS * float64(time.Second)).Round(time.Second)
-	return fmt.Sprintf("%5d %8s %7d %8s %8s %8s %9s %8s %8s %8s %6s %6.0f %9s",
-		e.VM, running, e.Reconnects, duration(e.KeyMs), network, duration(valueOf(e.VMMs)),
-		duration(e.ReadyMs), duration(e.PageMs), duration(e.ConnectMs), duration(e.StartMs),
+	return fmt.Sprintf("%5d %8s %7d%s%s %6s %6.0f %9s", e.VM, running, e.Reconnects,
+		cells(duration(e.KeyMs), network, duration(valueOf(e.VMMs))),
+		cells(duration(e.ReadyMs), duration(e.DocumentMs), duration(e.PageMs),
+			duration(e.ConnectMs), duration(e.StartMs)),
 		cpu, *e.MemoryMiB, readable(vm.outPerS))
+}
+
+func cells(texts ...string) string {
+	var row strings.Builder
+	for _, text := range texts {
+		fmt.Fprintf(&row, " %8s", text)
+	}
+	return row.String()
 }
 
 func valueOf(value *float64) float64 {

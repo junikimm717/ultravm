@@ -36,10 +36,11 @@ type event struct {
 	VM int64 `json:"vm,omitempty"`
 
 	// Until it was usable. See browserTiming
-	ReadyMs   float64 `json:"ready_ms,omitempty"`
-	PageMs    float64 `json:"page_ms,omitempty"`
-	ConnectMs float64 `json:"connect_ms,omitempty"`
-	StartMs   float64 `json:"start_ms,omitempty"` // of the VM, until its first output
+	ReadyMs    float64 `json:"ready_ms,omitempty"`
+	DocumentMs float64 `json:"document_ms,omitempty"`
+	PageMs     float64 `json:"page_ms,omitempty"`
+	ConnectMs  float64 `json:"connect_ms,omitempty"`
+	StartMs    float64 `json:"start_ms,omitempty"` // of the VM, until its first output
 
 	// While it is used
 	KeyMs      float64  `json:"key_ms,omitempty"`     // from a key press until it shows

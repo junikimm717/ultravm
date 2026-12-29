@@ -5,6 +5,7 @@ package main
 
 import (
 	"io"
+	"io/fs"
 	"net/http"
 	"regexp"
 	"strings"
@@ -50,6 +51,25 @@ func TestFilesOfThePageHaveAVersion(t *testing.T) {
 	} {
 		if response, _ := get(t, s.URL+path); response.StatusCode != http.StatusNotFound {
 			t.Errorf("%s, which has no or another version: status %d", path, response.StatusCode)
+		}
+	}
+}
+
+func TestFilesAreCompressed(t *testing.T) {
+	s := startSite(t, fakeInstallation(t), nil)
+	_, page := get(t, s.URL+"/")
+	path := regexp.MustCompile(`assets/[0-9a-f]+/xterm/xterm.mjs`).FindString(page)
+	want, err := fs.ReadFile(pageFiles(), "xterm/xterm.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // the second one is remembered
+		response, body := get(t, s.URL+"/"+path) // unpacks it, and removes the length for that
+		if !response.Uncompressed || body != string(want) {
+			t.Errorf("compressed: %t, %d bytes of %d", response.Uncompressed, len(body), len(want))
+		}
+		if !strings.HasPrefix(response.Header.Get("Content-Type"), "text/javascript") {
+			t.Errorf("sent as %q", response.Header.Get("Content-Type"))
 		}
 	}
 }

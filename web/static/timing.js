@@ -6,7 +6,9 @@ const REMEMBERED_KEYS = 15;
 
 export class Timing {
   #from; // when the visitor asked for this computer
-  #pageMs;
+  #documentMs = 0;
+  #pageMs = 0;
+  #connectMs = 0;
   #readyMs = 0;
   #keyAt = 0; // of a key that does not show yet
   #keys = [];
@@ -14,7 +16,21 @@ export class Timing {
   // For the first computer of a page, the time starts with opening the page.
   constructor(isFirst) {
     this.#from = isFirst ? 0 : performance.now();
-    this.#pageMs = isFirst ? performance.now() : 0;
+    if (isFirst) {
+      this.#documentMs = performance.getEntriesByType("navigation")[0]?.responseEnd ?? 0;
+    }
+  }
+
+  #passed() {
+    return performance.now() - this.#from;
+  }
+
+  pageIsReady() {
+    this.#pageMs ||= this.#passed();
+  }
+
+  isConnected() {
+    this.#connectMs ||= this.#passed();
   }
 
   // Only for keys that programs usually show at once.
@@ -30,10 +46,9 @@ export class Timing {
     this.#keyAt = 0;
     return {
       shown: () => {
-        const now = performance.now();
-        this.#readyMs ||= now - this.#from;
+        this.#readyMs ||= this.#passed();
         if (keyAt) {
-          this.#keys.push(now - keyAt);
+          this.#keys.push(performance.now() - keyAt);
           this.#keys.splice(0, this.#keys.length - REMEMBERED_KEYS);
         }
       },
@@ -44,6 +59,12 @@ export class Timing {
   values() {
     const sorted = this.#keys.toSorted((a, b) => a - b);
     const keyMs = sorted[Math.floor(sorted.length / 2)] ?? 0;
-    return { pageMs: this.#pageMs, readyMs: this.#readyMs, keyMs };
+    return {
+      documentMs: this.#documentMs,
+      pageMs: this.#pageMs,
+      connectMs: this.#connectMs,
+      readyMs: this.#readyMs,
+      keyMs,
+    };
   }
 }
