@@ -48,6 +48,7 @@ type toBrowser struct {
 	GraceS     float64 `json:"grace_s,omitempty"`     // started: for how long one can reconnect
 	Arrived    int64   `json:"arrived"`               // started: input that we have
 	Taken      int64   `json:"taken"`                 // started, alive: input the program has taken
+	Output     []byte  `json:"output,omitempty"`      // started, by quickstart.go: the first screen
 	Sample     *event  `json:"sample,omitempty"`      // performance
 	Message    string  `json:"message,omitempty"`     // ended: why
 }
@@ -124,7 +125,9 @@ func (h *handler) serveConnection(socket *websocket.Conn, client string) {
 		return
 	}
 	defer s.detach(c)
-	resize(s.terminal, hello.size()) // fails if the VM has just ended, which does not matter
+	if hello.Rows > 0 {
+		resize(s.terminal, hello.size()) // fails if the VM has just ended, which does not matter
+	}
 	hasSaidAll := make(chan struct{})
 	go func() { c.sendAll(); close(hasSaidAll) }()
 	go c.pingBrowser()
@@ -168,6 +171,7 @@ func (s *session) attach(c *connection, received int64) bool {
 		}
 		c.sent.Store(received)
 		previous, s.connection = s.connection, c
+		s.wasConnected = true
 		s.metrics.latency.connected()
 	})
 	if previous != nil {
@@ -251,16 +255,19 @@ func (s *session) inputTaken() int64 {
 	return s.taken
 }
 
-func (c *connection) sendStarted() (taken int64, err error) {
-	s := c.session
+func (s *session) describeStart(heartbeat time.Duration) toBrowser {
 	s.mutex.Lock()
-	taken, untaken := s.taken, s.untaken
-	s.mutex.Unlock()
-	return taken, send(c.socket, toBrowser{
-		Type: "started", Session: s.token, Arrived: taken + int64(untaken), Taken: taken,
+	defer s.mutex.Unlock()
+	return toBrowser{
+		Type: "started", Session: s.token, Arrived: s.taken + int64(s.untaken), Taken: s.taken,
 		Seconds:    max(time.Until(s.begin.Add(s.limits.duration)).Seconds(), 1),
-		HeartbeatS: c.heartbeat.Seconds(), GraceS: s.limits.grace.Seconds(),
-	})
+		HeartbeatS: heartbeat.Seconds(), GraceS: s.limits.grace.Seconds(),
+	}
+}
+
+func (c *connection) sendStarted() (taken int64, err error) {
+	started := c.session.describeStart(c.heartbeat)
+	return started.Taken, send(c.socket, started)
 }
 
 func (c *connection) sendAlive() (taken int64, err error) {

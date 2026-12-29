@@ -283,6 +283,65 @@ func TestProgramEndsWhenVisitorLeaves(t *testing.T) {
 	}
 }
 
+func quickStart(t *testing.T, s site, origin string) (int, toBrowser) {
+	t.Helper()
+	body := strings.NewReader(`{"rows":33,"columns":99}`)
+	request, err := http.NewRequest(http.MethodPost, s.URL+"/session", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if origin != "" {
+		request.Header.Set("Origin", origin)
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var answer toBrowser
+	if response.StatusCode == http.StatusOK {
+		if err := json.NewDecoder(response.Body).Decode(&answer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return response.StatusCode, answer
+}
+
+func TestQuickStart(t *testing.T) {
+	s := startSite(t, fakeInstallation(t), func(o *options) { o.limits.perClient = 1 })
+	if status, _ := quickStart(t, s, "https://elsewhere.example"); status != http.StatusForbidden {
+		t.Errorf("a page of another site gets status %d", status)
+	}
+	_, answer := quickStart(t, s, s.URL)
+	if !strings.Contains(string(answer.Output), "$") {
+		t.Fatalf("no prompt in the first screen: %q", answer.Output)
+	}
+	if _, second := quickStart(t, s, s.URL); second.Type != "ended" {
+		t.Errorf("the limit does not hold: %+v", second)
+	}
+	// The WebSocket continues, and does not repeat what is on the screen already
+	b := &browser{t: t, started: answer}
+	b.screen.Write(answer.Output)
+	b.reconnect(s.URL)
+	b.press("stty size\n")
+	b.waitFor("33 99")
+	if prompts := strings.Count(b.screen.String(), "$ stty"); prompts != 1 {
+		t.Errorf("%d prompts: %q", prompts, b.screen.String())
+	}
+}
+
+func TestQuickStartWithoutConnectionEnds(t *testing.T) {
+	s := startSite(t, fakeInstallation(t), nil)
+	quickStart(t, s, s.URL)
+	session := s.only(t)
+	session.update(func() { session.lostAt = time.Now().Add(-firstConnectionLimit) })
+	eventually(t, "the VM ends", func() bool {
+		session.mutex.Lock()
+		defer session.mutex.Unlock()
+		return session.ended != nil && *session.ended == endedByLoss
+	})
+}
+
 func TestLeavingWithoutTheConnection(t *testing.T) {
 	s := startSite(t, fakeInstallation(t), nil)
 	b := visit(t, s, nil)

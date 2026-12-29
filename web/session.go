@@ -23,8 +23,10 @@ const (
 	// a program that never stops printing fills up its memory, and Ctrl-C seems to do nothing.
 	maxUnshown = 256 << 10
 	// Input that the program has not taken yet. The page stops at half of this.
-	maxUntaken    = 512 << 10
-	checkInterval = 250 * time.Millisecond // of the limits below
+	maxUntaken = 512 << 10
+	// After a quick start, the browser has to connect within this time
+	firstConnectionLimit = 15 * time.Second
+	checkInterval        = 250 * time.Millisecond // of the limits below
 )
 
 // An ending says why a session is over: in a word for the telemetry, and to the visitor.
@@ -64,17 +66,18 @@ type session struct {
 	unshown  atomic.Int64 // like len(output), for the telemetry
 	stop     context.CancelCauseFunc
 
-	mutex      sync.Mutex
-	changed    chan struct{} // closed and replaced whenever something below changes
-	output     []byte        // what the browser has not shown yet
-	shown      int64         // how much output came before that
-	input      [][]byte      // what the program has not taken yet
-	untaken    int           // the length of all of that
-	taken      int64         // how much input came before that
-	lastInput  time.Time
-	connection *connection // nil while there is none
-	lostAt     time.Time   // since when
-	ended      *ending
+	mutex        sync.Mutex
+	changed      chan struct{} // closed and replaced whenever something below changes
+	output       []byte        // what the browser has not shown yet
+	shown        int64         // how much output came before that
+	input        [][]byte      // what the program has not taken yet
+	untaken      int           // the length of all of that
+	taken        int64         // how much input came before that
+	lastInput    time.Time
+	connection   *connection // nil while there is none
+	lostAt       time.Time   // since when
+	wasConnected bool
+	ended        *ending
 }
 
 func (i installation) shellCommand(ctx context.Context, o options) *exec.Cmd {
@@ -225,7 +228,11 @@ func (s *session) watchLimits(ctx context.Context) {
 		}
 		s.mutex.Lock()
 		isIdle := time.Since(s.lastInput) > s.limits.idle
-		isLost := s.connection == nil && time.Since(s.lostAt) > s.limits.grace
+		grace := s.limits.grace
+		if !s.wasConnected {
+			grace = min(grace, firstConnectionLimit) // nobody may have got our answer
+		}
+		isLost := s.connection == nil && time.Since(s.lostAt) > grace
 		s.mutex.Unlock()
 		if isIdle {
 			s.stop(endedByIdling)

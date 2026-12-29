@@ -43,6 +43,7 @@ func newHandler(ctx context.Context, i installation, o options, t *telemetry) *h
 	h.mux.HandleFunc("GET /{$}", servePage)
 	h.mux.HandleFunc("GET /"+assetPrefix+"{version}/{path...}", serveAsset)
 	h.mux.HandleFunc("GET /terminal", h.serveTerminal)
+	h.mux.HandleFunc("POST /session", h.serveQuickStart)
 	h.mux.HandleFunc("POST /leave", h.serveLeave)
 	return h
 }

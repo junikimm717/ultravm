@@ -9,6 +9,7 @@ const MAX_UNTAKEN = 256 * 1024; // sent, but not taken by the program yet
 const REPORT_SHOWN_EVERY = 32 * 1024;
 const SILENT_HEARTBEATS = 2.5; // after this many without a message, the connection is dead
 const CONNECT_LIMIT = 10_000; // ms
+const QUICK_START_LIMIT = 3000; // ms
 const RETRY_DELAYS = [0, 500, 1000, 2000, 4000]; // ms; then always the last one
 
 export class Session {
@@ -19,6 +20,7 @@ export class Session {
   #size;
   #isWatching = false;
   #isOver = false;
+  #quickStart; // a promise
 
   #received = 0; // bytes of output
   #shown = 0;
@@ -45,6 +47,7 @@ export class Session {
     this.#url = url;
     this.#size = size;
     this.#on = on;
+    this.#quickStart = this.#startQuickly();
     this.#connect();
   }
 
@@ -70,7 +73,7 @@ export class Session {
     this.#send({ type: "leave" });
     if (this.#token) {
       // Arrives even if the page is being closed, or the connection is broken
-      navigator.sendBeacon(new URL("leave", this.#url.replace(/^ws/, "http")), this.#token);
+      navigator.sendBeacon(this.#httpUrl("leave"), this.#token);
     }
     this.#finish();
   }
@@ -84,6 +87,39 @@ export class Session {
       this.#connect();
     } else if (Date.now() - this.#lastSign > this.#silenceLimit) {
       this.#lose();
+    }
+  }
+
+  #httpUrl(name) {
+    return new URL(name, this.#url.replace(/^ws/, "http"));
+  }
+
+  // An ordinary request is faster than opening a WebSocket. quickstart.go explains this. If it
+  // fails, there is no token, and the WebSocket starts the session.
+  async #startQuickly() {
+    let answer;
+    try {
+      const response = await fetch(this.#httpUrl("session"), {
+        method: "POST",
+        body: JSON.stringify(this.#size),
+        signal: AbortSignal.timeout(QUICK_START_LIMIT),
+      });
+      answer = await response.json();
+    } catch {
+      return;
+    }
+    if (this.#isOver) {
+      if (answer.session) {
+        navigator.sendBeacon(this.#httpUrl("leave"), answer.session);
+      }
+    } else if (answer.type === "ended") {
+      this.#handleMessage(answer);
+    } else {
+      this.#token = answer.session;
+      this.#on.running(answer.seconds);
+      if (answer.output) {
+        this.#receiveOutput(Uint8Array.from(atob(answer.output), (byte) => byte.charCodeAt(0)));
+      }
     }
   }
 
@@ -105,8 +141,12 @@ export class Session {
     this.#socket = socket;
     this.#silenceLimit = CONNECT_LIMIT;
     this.#noteSign();
-    socket.onopen = () => {
+    socket.onopen = async () => {
       this.#on.open();
+      await this.#quickStart;
+      if (socket !== this.#socket) {
+        return;
+      }
       const hello = { type: "hello", session: this.#token, bytes: this.#received };
       socket.send(JSON.stringify({ ...hello, ...this.#size }));
     };
@@ -165,7 +205,10 @@ export class Session {
       this.#receiveOutput(new Uint8Array(data));
       return;
     }
-    const message = JSON.parse(data);
+    this.#handleMessage(JSON.parse(data));
+  }
+
+  #handleMessage(message) {
     switch (message.type) {
       case "started":
         this.#start(message);
