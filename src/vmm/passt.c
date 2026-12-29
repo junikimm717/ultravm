@@ -105,7 +105,8 @@ int passt_start(const struct passt_options *options)
 	add_forwards(&arguments, options);
 	if (!options->allow_host_loopback)
 		add_argument(&arguments, "--no-map-gw");
-	add_option(&arguments, "-a", GUEST_ADDRESS "/24");
+	add_option(&arguments, "-a", GUEST_ADDRESS); // some versions take no "/24" here
+	add_option(&arguments, "-n", "24");
 	add_option(&arguments, "-g", GATEWAY_ADDRESS);
 	if (!options->allow_lan)
 		add_argument(&arguments, "--ipv4-only");

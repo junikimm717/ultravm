@@ -23,6 +23,7 @@ You need:
 
 - Linux on an x86-64 processor, and access to `/dev/kvm`, the kernel's interface for virtual machines. If you lack access,
   `sudo usermod -aG kvm $USER` and a new login usually help
+- On Ubuntu, a permission for the sandbox: `install.sh` prints the commands. [Why](docs/security.md#the-sandbox)
 - [`passt`](https://passt.top), new enough that `passt --help` lists `--dns-host`, for internet access and for building images
 - `python3`, `zstd` and the ext4 tools (`e2fsprogs`), for managing images
 
@@ -139,7 +140,7 @@ What this does **not** protect you from:
 - **Bugs in KVM or the processor.** The VM is separated from your system by KVM, a part of Linux, and by a sandbox around
   the program that runs the VM. A bug in KVM itself gets past both.
 - **Mistakes in this project.** It is a prototype that nobody independent has reviewed. It was tested on two computers with
-  AMD processors, and never on Intel.
+  AMD processors, and for an hour on Intel, in rented machines at AWS.
 - **Leaks through the internet.** Code with `-n user` can send away everything it sees, including the project you copied in.
 - **What you take out.** Files from `pull` are as untrusted as the code: look before you run a build script or open the
   directory in an editor or git. The same goes for output, which can contain control codes for your terminal.

@@ -28,7 +28,7 @@ scripts/*.py scripts/*.sh scripts/lint-requirements.txt scripts/ci/*.sh
 src/agent/*.c src/agent/*.h
 src/cli/*.c src/cli/*.h src/cli/*.py src/cli/*.sh src/cli/fvm-image
 src/vmm/*.c src/vmm/*.h
-tests/*.py tests/*.sh
+tests/*.c tests/*.py tests/*.sh
 tests/fuzz/*.c tests/fuzz/*.h tests/fuzz/*.py tests/fuzz/*.sh
 tests/guests/*.c tests/guests/*.py tests/guests/*.sh
 tests/sandbox/*.c tests/sandbox/*.h tests/sandbox/*.py tests/sandbox/*.sh

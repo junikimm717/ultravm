@@ -164,7 +164,7 @@ class Tester:
 
 
 def guest_program(name):
-    """Build a program from tests/guests, and return its path."""
+    """Build one of the test programs in the Makefile, and return its path."""
     program = f"build/tests/{name}"
     subprocess.run(["make", "-s", "-C", ROOT, program], check=True)
     return ROOT / program

@@ -27,6 +27,7 @@ import installation  # noqa: E402, F401 - adds its checks
 import keep  # noqa: E402, F401 - adds its checks
 import limits  # noqa: E402, F401 - adds its checks
 import parallel  # noqa: E402, F401 - adds its checks
+import refused  # noqa: E402, F401 - adds its checks
 import save  # noqa: E402, F401 - adds its checks
 import terminal  # noqa: E402, F401 - adds its checks
 from harness import (  # noqa: E402

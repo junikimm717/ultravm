@@ -30,7 +30,10 @@ for ((i = 0; i < cpus; i++)); do
     echo "random $(cat "/tmp/random$i")"
 done
 sleep 0.2
-dmesg | grep -iE 'warn|bug:|stalls|stalled|lockup|call trace|hung' | sed 's/^/problem /' || true
+# Intel processors announce how they will treat split locks, which is no problem
+dmesg | grep -v 'split lock detection' |
+    grep -iE 'warn|bug:|stalls|stalled|lockup|call trace|hung' |
+    sed 's/^/problem /' || true
 echo "finished clone"
 stty -F /dev/console sane # waits until the console has printed everything, which a reset does not
 echo b >/proc/sysrq-trigger

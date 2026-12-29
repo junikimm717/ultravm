@@ -142,12 +142,17 @@ $(BUILD)/vmlinux: $(BUILD)/linux.stamp kernel/config
 
 # Test programs
 
-test-programs: $(addprefix $(TESTS)/,fastvm-attack start_order init ia32)
+test-programs: $(addprefix $(TESTS)/,fastvm-attack fastvm-refused start_order init ia32)
 
 # A fastvm that attacks its own sandbox
 $(TESTS)/fastvm-attack: $(VMM_SOURCES) $(VMM_HEADERS) tests/sandbox/attack.c Makefile | $(TESTS)
 	$(CC) $(CFLAGS) -DSANDBOX_TEST -I$(VMM) -pthread $(VMM_SOURCES) \
 		tests/sandbox/attack.c -o $@
+
+# A fastvm to which KVM refuses its service now and then
+$(TESTS)/fastvm-refused: $(VMM_SOURCES) $(VMM_HEADERS) tests/refused.c Makefile | $(TESTS)
+	$(CC) $(CFLAGS) -I$(VMM) -pthread -Wl,--wrap=ioctl $(VMM_SOURCES) \
+		tests/refused.c -o $@
 
 $(TESTS)/start_order: tests/sandbox/start_order.c $(VMM_MODULES) $(VMM_HEADERS) Makefile | $(TESTS)
 	$(CC) $(CFLAGS) -I$(VMM) -pthread $< $(VMM_MODULES) -o $@

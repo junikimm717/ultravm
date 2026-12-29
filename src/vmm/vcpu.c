@@ -25,6 +25,8 @@
 #define CR0_PG_ET_PE 0x80000011
 #define CR4_PAE 0x20
 #define EFER_LMA_LME 0x500
+#define MAX_FAILED_ENTRIES 2000 // of a vCPU, one after another
+#define FAILED_ENTRY_PAUSE_US 1000
 
 static struct {
 	int first_host_cpu;
@@ -33,6 +35,7 @@ static struct {
 } vcpu_control = {.first_host_cpu = -1};
 
 static _Thread_local struct kvm_run *current_run;
+static _Thread_local int failed_entries;
 
 static void pin_current_thread(int id)
 {
@@ -165,8 +168,23 @@ static void handle_interrupted_run(int id)
 		profiler_take_sample();
 }
 
+// The processor has refused to run the vCPU, so nothing has changed in the VM. If this computer is
+// a VM itself, one of its processors may do that to all VMs for a while (seen on AWS). So wait.
+static void handle_failed_entry(int id, struct kvm_run *run)
+{
+	unsigned long long reason = run->fail_entry.hardware_entry_failure_reason;
+	if (++failed_entries > MAX_FAILED_ENTRIES)
+		die("KVM cannot enter vCPU %d (hardware reason %#llx)", id, reason);
+	usleep(FAILED_ENTRY_PAUSE_US);
+}
+
 static void handle_exit(int id, struct kvm_run *run)
 {
+	if (run->exit_reason == KVM_EXIT_FAIL_ENTRY) {
+		handle_failed_entry(id, run);
+		return;
+	}
+	failed_entries = 0;
 	struct kvm_regs regs = {0};
 	switch (run->exit_reason) {
 	case KVM_EXIT_IO:

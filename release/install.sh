@@ -98,6 +98,18 @@ remove_links() {
     done
 }
 
+# Ubuntu only lets programs with such a profile create namespaces, which our sandbox needs.
+write_apparmor_profile() {
+    cat >"$target/apparmor-profile" <<EOF
+abi <abi/4.0>,
+include <tunables/global>
+
+profile fastvm "$libdir/fvm/fastvm" flags=(unconfined) {
+  userns,
+}
+EOF
+}
+
 # Copy first and then rename, so that an interrupted copy does not break an installed version.
 install_files() {
     local program
@@ -111,6 +123,7 @@ install_files() {
     fi
     mv "$target.new" "$target"
     rm -rf "$target.old"
+    write_apparmor_profile
     remove_links
     for program in "${commands[@]}"; do
         if [ -e "$target/$program" ]; then
@@ -129,7 +142,13 @@ check_system() {
     if ! have passt; then
         note "passt is not installed. It is needed for network access and for building images"
     fi
-    if ! unshare -Urn true 2>/dev/null; then
+    if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+        if ! grep -qsF "\"$target/fastvm\"" /etc/apparmor.d/fastvm; then
+            note "this system stops the sandbox of fvm. To allow it, for fastvm only:" \
+                "sudo cp '$target/apparmor-profile' /etc/apparmor.d/fastvm &&" \
+                "sudo apparmor_parser -r /etc/apparmor.d/fastvm"
+        fi
+    elif ! unshare -Urn true 2>/dev/null; then
         note "unprivileged user namespaces are not available. Set FVM_SANDBOX=no-userns"
     fi
     for tool in python3 zstd mke2fs e2fsck e2image; do

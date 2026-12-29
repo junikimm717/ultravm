@@ -112,7 +112,9 @@ static void enter_empty_namespaces(void)
 		die_errno("sandbox: cannot create namespaces; if this host forbids user "
 			  "namespaces to ordinary users, consider -S no-userns");
 	// Replace the root directory with an empty one that cannot be written to
-	CHECK(mount("none", "/", NULL, MS_REC | MS_PRIVATE, NULL));
+	if (mount("none", "/", NULL, MS_REC | MS_PRIVATE, NULL))
+		die_errno("sandbox: no rights in our own namespace. Ubuntu forbids this until "
+			  "fastvm has an AppArmor profile: see \"Ubuntu\" in docs/security.md");
 	CHECK(mount("tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_RDONLY,
 		    "nr_blocks=1,nr_inodes=1"));
 	CHECK(chdir("/tmp"));

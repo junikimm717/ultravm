@@ -19,7 +19,9 @@ While an image is booted to take its snapshot, its services run without any netw
 A repository could bring a directory `.fvm` with images along. `fvm` only uses one that `fvm init` has made on this computer: it
 contains a secret that is also in `~/.config/fvm`. It is not copied into VMs with `-i` or `push`. Keep it to yourself.
 
-There has been no independent review, and everything was tested on two computers with AMD processors, not on Intel.
+There has been no independent review, and nearly everything was tested on two computers with AMD processors. The tests in
+`tests/run.py` also ran on Intel once, in rented machines at AWS with Ubuntu 26.04, except for one that needs more memory than
+those had. The fuzzer and the tests of the filters never ran on Intel.
 
 ## The layers
 
@@ -53,7 +55,12 @@ network and this computer's addresses, except for `127.0.0.1`. Without `-n` ther
 
 There is no process ID namespace, so process IDs of the host are not hidden, but sending signals and debugging are blocked.
 
-Some hosts forbid programs without root to create namespaces, and the VM will not start. If you cannot change that, set
+**Ubuntu** 24.04 and newer only let programs create namespaces that have an AppArmor profile, so at first no VM starts.
+`install.sh` writes a profile for the place where you install `fastvm`, and prints the two commands that turn it on. It allows
+this to `fastvm` and nothing else. But if you install into your home directory, any program of yours can replace `fastvm` and so
+get the same right. To avoid that, install as root with `--prefix=/usr/local`.
+
+Other hosts may forbid namespaces to everybody but root. If you cannot change that, set
 `FVM_SANDBOX=no-userns`. This leaves out the namespaces and insists on Landlock instead. `FVM_SANDBOX=off` turns off the
 whole sandbox. Do not use that with untrusted code.
 
