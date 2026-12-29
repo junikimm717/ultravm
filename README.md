@@ -1,6 +1,6 @@
 # fvm: throw-away Linux virtual machines in milliseconds
 
-`fvm` runs commands in small virtual machines (VMs) that are ready in about 5 ms and are thrown away afterwards. They are
+`fvm` runs commands in small virtual machines (VMs) that are ready in 5 to 10 ms and are thrown away afterwards. They are
 this fast because they do not boot: each one continues from a saved, already running VM (a snapshot). It is made for running
 code you do not trust, for example letting an AI model build and test a project without access to your files, your network
 or your system.
@@ -37,10 +37,10 @@ Or [from source](docs/building.md): `make && make install`. To install somewhere
 `--help` shows the other options. To uninstall, add `--uninstall` to the same command. This keeps your images, which are in
 `~/.local/share/fvm`. Each user has their own.
 
-Then get an image. Either build the one that is included (in the directory you unpacked), which downloads Debian packages and takes a minute or more, or
-import a file that somebody you trust gave you:
+Then get an image. Either build one of those that are included, in the directory you unpacked. This downloads Debian packages
+and takes a minute or more. Or import a file that somebody you trust gave you:
 
-    fvm image build dev images/dev
+    fvm image build dev images/dev                            # or: playground images/playground
     fvm image import dev dev.fvmimg SHA256                    # SHA256: the checksum that came with the file
 
 ## Everyday use
@@ -68,15 +68,15 @@ goes to a program or a file, this is left out.
     fvm pull job1 /work ./result                              # copy it out; ./result must not exist yet
     fvm stop job1
 
-A VM runs one `exec`, `push` or `pull` at a time. Start servers in the background (`sh -c 'server >/dev/null 2>&1 &'`).
+A VM runs one `exec`, `push`, `pull` or `save` at a time; others wait. Start servers in the background (`sh -c 'server >/dev/null 2>&1 &'`).
 
 **Servers in a VM.** To open a web page or database that runs in a VM that stays, forward its port to your computer:
 
     fvm forward job1                                          # lists the ports that are in use in the VM
     fvm forward job1 8080                                     # until Ctrl-C, 127.0.0.1:8080 leads to it
 
-This works at any time, also for servers that only listen on `localhost`, and for VMs without a network. The VM cannot use it to
-reach anything.
+This works at any time, also for servers that only listen on `localhost`, and for VMs without a network. The VM cannot use it
+to reach anything.
 
 **Many VMs at once.** Start as many as you like, for example for a group of AI agents. So that they do not use up your
 computer's memory, set a limit once. It holds for all your VMs together, and further ones wait in line:
@@ -93,8 +93,8 @@ VM, use `fvm forward`.
 `fvm image build NAME DIRECTORY`. See [images](docs/images.md). A recipe can be a single line, `base = debian:12`. To keep the
 images of a project in its own directory instead of your home directory, run `fvm init` there first.
 
-**From a running VM.** `fvm save job1 ready` makes an image from what is on the disk of `job1`. So one agent can prepare a VM with
-internet access, and others get copies [without it](docs/images.md#make-one-from-a-running-vm).
+**From a running VM.** `fvm save job1 ready` makes an image from what is on the disk of `job1`. So one agent can prepare a VM
+with internet access, and others get copies [without it](docs/images.md#make-one-from-a-running-vm).
 
 **With an AI agent.** Tell it to read [docs/agents.md](docs/agents.md). It says how to use `fvm` without leaving things all over
 your computer.
@@ -120,7 +120,8 @@ What this does **not** protect you from:
 - **Leaks through the internet.** Code with `-n user` can send away everything it sees, including the project you copied in.
 - **What you take out.** Files from `pull` are as untrusted as the code: look before you run a build script or open the
   directory in an editor or git. The same goes for output, which can contain control codes for your terminal.
-- **Heavy use.** CPU time, network traffic and the number of VMs are not limited.
+- **Heavy use.** CPU time and network traffic are not limited, and the number of VMs only if you set
+  [limits](docs/many-vms.md).
 
 [Security](docs/security.md) explains the layers and how they are tested.
 

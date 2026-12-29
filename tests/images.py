@@ -1,11 +1,20 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Checks of building images in a project: what they can use, and that nothing is left behind."""
 
+import json
 import os
 import signal
 import subprocess
 
-from harness import CheckFailed, check, expect, succeeded, wait_until_no_children
+from harness import (
+    ROOT,
+    CheckFailed,
+    check,
+    console,
+    expect,
+    succeeded,
+    wait_until_no_children,
+)
 
 BASE = "alpine:3.22"  # small, and quite different from Debian
 
@@ -40,7 +49,9 @@ def unfinished(directory):
 @check("an image from a tag, with files next to setup.sh, inside a project")
 def check_an_image_from_a_tag(test):
     directory, fvm = project(test, "project")
-    write_recipe(directory / "vm", "cp list.txt /root/copied\nid -u >> /root/copied\n")
+    write_recipe(
+        directory / "vm", "cp list.txt /root/copied\nid -u >> /root/copied\nprintf 'no end of line'"
+    )
     (directory / "vm/list.txt").write_text("from the project\n")
     built = succeeded(fvm("image", "build", "tools", "vm"))
     below = directory / "vm"
@@ -114,3 +125,20 @@ def check_a_fvm_directory_of_others_is_refused(test):
     expect(fvm("init").returncode, 125, "status of fvm init there")
     (directory / ".fvm/images").rmdir()  # the .fvm of another program
     expect(fvm("image", "ls").returncode, 0)
+
+
+@check("the example with an image of its own works")
+def check_the_example_works(test):
+    output = test.scratch / "warm"
+    script = ROOT / "examples/warm-python/make-snapshot.sh"
+    libraries = {**os.environ, "FVM_LIB": str(test.programs)}
+    made = subprocess.run(
+        [script, test.disk, output], env=libraries, capture_output=True, text=True, timeout=120
+    )
+    succeeded(made)
+    lines = [
+        console([test.programs / "fastvm", "-r", f"{output}.snap"], timeout=20) for _ in range(2)
+    ]
+    first, second = (json.loads(next(x for x in run if x.startswith("{"))) for run in lines)
+    expect(first["random_before_seeding"], second["random_before_seeding"], "the same state")
+    expect(first["urandom"] == second["urandom"], False, "whether random numbers repeat")

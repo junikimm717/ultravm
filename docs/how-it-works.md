@@ -6,11 +6,12 @@ For users who want to know what happens behind `fvm run`, and for contributors l
 
 | Piece | What it does | Source |
 |---|---|---|
-| `fvm` | The command you use. Starts VMs, sends them commands, copies files | [`src/cli/`](../src/cli/) |
-| `fvm-image` | Builds, imports and exports images. `fvm image` calls it | [`src/cli/`](../src/cli/) |
+| `fvm` | The command you use. Starts VMs, sends them commands, copies files, forwards ports | [`src/cli/`](../src/cli/) |
+| `fvm-image` | Builds, imports, exports and saves images. `fvm image` and `fvm save` call it | [`src/cli/`](../src/cli/) |
 | `fastvm` | The hypervisor: the program that is one virtual machine. It provides the memory, disks and network card; KVM, a part of the host's Linux, runs the processor | [`src/vmm/`](../src/vmm/) |
-| `fvm-agent` | A small program inside the VM that runs the commands `fvm` sends | [`src/agent/`](../src/agent/) |
+| `fvm-agent` | A small program inside the VM that runs the commands `fvm` sends, and connects to the VM's ports for it | [`src/agent/`](../src/agent/) |
 | `vmlinux` | The Linux kernel inside the VM: version 7.3.11 with 8 patches and a reduced configuration | [`kernel/`](../kernel/) |
+| `fvm-web` | Optional: a server for [terminals in the browser](web.md). It uses `fvm` like you do | [`web/`](../web/) |
 | `passt` | A separate project. Connects a VM to the internet without needing root | |
 
 "Host" means your computer, "guest" what runs inside the VM.
@@ -38,6 +39,10 @@ For users who want to know what happens behind `fvm run`, and for contributors l
 
 `fvm start` does the same but leaves the VM running, and `fvm exec` talks to its agent.
 
+`fvm forward` needs a line for each connection, not just one. So VMs have a second device for that, a virtio-vsock: each program
+that connects to the forwarded port gets a connection to the agent, which connects to the port inside the VM. This is no network
+either, and only the host can open such connections.
+
 ## Images and snapshots
 
 An image is a disk that works on any computer. A snapshot is the memory and processor state of a VM that was started from
@@ -56,9 +61,10 @@ care, two of them would create the same encryption keys. So all virtual processo
 and before any other code runs in a copy, the kernel mixes a new secret from the host into its random number generator. Then it
 sets the clock. The tests start many copies and compare their random numbers.
 
-This covers random numbers from the kernel. Programs that were already running when the snapshot was taken have to do their
-part; see [taking a snapshot of your own program](hypervisor.md#a-snapshot-of-your-own-program). With `fvm run` your command
-starts after the snapshot, so this does not concern you.
+This covers random numbers from the kernel, and everything that starts after the snapshot, such as the command of `fvm run`.
+It does not cover what programs hold that were already running at that moment. In your images, these are the
+[services that start at boot](images.md#start-services-at-boot) and what `warm.sh` leaves running: all VMs of the image have the same
+copy of them. [What such a program must do](hypervisor.md#what-your-program-must-do-afterwards).
 
 ## What the VM offers, and what it lacks
 
@@ -69,8 +75,7 @@ against processor bugs are on, except one that only matters on Intel Skylake (ca
 Limits:
 
 - The devices are a serial console, disks, and at most one each of network card, channel for the agent, and device for direct
-  connections (vsock). There is no PCI,
-  ACPI, USB or graphics.
+  connections (vsock). There is no PCI, ACPI, USB or graphics.
 - There is no NFS client, and kernel module signatures are not supported.
 - `poweroff` stops the guest but does not end the `fastvm` process. Use `reboot` instead, which does.
 - The guest kernel is always at the same address in memory (no KASLR), which makes attacks on the *guest* kernel easier.

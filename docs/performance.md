@@ -63,6 +63,8 @@ With the `fvm` command around it, on the same computer: `fvm run dev -- true` ta
 
 On the laptop, 100 copies of the numpy VM, started at once, were ready in 77 ms and needed about 2.5 MB of memory each.
 
+`fvm forward` moves about 200 MB/s in each direction at the same time on the laptop, and a round trip takes 0.1 ms.
+
 About 0.7 ms of a start is the sandbox. A good part of the rest is the guest touching its memory for the first time, one page
 after another. `fastvm -r FILE -W MS` can record which pages are needed and load them together from then on. This helped on the
 laptop and made things *slower* on the desktop, so it is not used by default. Measure before you use it.

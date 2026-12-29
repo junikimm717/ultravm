@@ -43,6 +43,10 @@ mount_system_directories() {
     mount -t tmpfs tmpfs /tmp
     # The kernel has asked for an address by DHCP, and shows here which name servers it was given.
     grep -s ^nameserver /proc/net/pnp >/etc/resolv.conf || true
+    # Container images leave this to the program that runs them. Without it, nobody knows localhost.
+    if [ ! -s /etc/hosts ]; then
+        printf '127.0.0.1 localhost\n::1 localhost\n' >/etc/hosts
+    fi
 }
 
 run_setup() {
@@ -55,7 +59,7 @@ run_setup() {
     rm -rf /fastvm/recipe
     sync
     mount -o remount,ro / 2>/dev/null || true
-    echo "fvm-setup: $status"
+    printf '\nfvm-setup: %s\n' "$status" # what came before may not have ended its line
 }
 
 # What a system normally starts at boot: the services that packages like redis-server have
@@ -87,7 +91,7 @@ run_for_at_most() {
 }
 
 become_agent() {
-    rm -f /var/log/fvm-boot.log
+    : >/var/log/fvm-boot.log
     start_services
     # Files that this reads and programs that it leaves running are part of the snapshot.
     if [ -e /fastvm/warm ]; then

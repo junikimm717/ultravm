@@ -27,6 +27,9 @@ copy_disk() {
     rm -f "$disk" "$snapshot"
     cp --reflink=auto "$base" "$disk"
     chmod u+w "$disk"
+    # The disk was in use when its own snapshot was taken, so there are unfinished changes on it.
+    # e2fsck completes them, and says with status 1 that it did.
+    e2fsck -fy "$disk" >/dev/null 2>&1 || [ $? = 1 ]
 }
 
 # Write our files into the file system on the disk. This way nothing has to be mounted, which

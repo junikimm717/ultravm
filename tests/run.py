@@ -163,6 +163,15 @@ def check_linux_features_that_programs_rely_on(test):
     expect(len(values(lines, "tried")), 1, f"complete runs of features.sh in {lines}")
 
 
+@check("localhost has an address, without any network")
+def check_localhost_has_an_address(test):
+    script = "import socket; print(socket.create_server(('localhost', 0)).getsockname()[0])"
+    start = time.monotonic()
+    expect(test.output("python3", "-c", script), "127.0.0.1")
+    if time.monotonic() - start > 1:
+        raise CheckFailed("it took over a second, as if a name server had been asked")
+
+
 # A VM that stays
 
 

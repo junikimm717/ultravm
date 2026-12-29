@@ -16,7 +16,7 @@ if you always run the same program.
 
 ## Try it
 
-You need `/dev/kvm`, `passt` and `debugfs` (from e2fsprogs). Run this in the top directory of the repository:
+You need `/dev/kvm`, `passt` and `debugfs` and `e2fsck` (from e2fsprogs). Run this in the top directory of the repository:
 
     make
     build/fvm image build test images/test

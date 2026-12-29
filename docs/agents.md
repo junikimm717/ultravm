@@ -81,7 +81,8 @@ To let others continue from what you have set up, but with fewer permissions:
 | 123 | No place was free within the time of `-W`. Others are using the computer, so try again later |
 | 124 | The time limit was reached |
 | 125 | `fvm` failed. The reason is on stderr |
-| Name lookups fail in the VM | It has no network. Add `-n user` to `fvm run` or `fvm start` |
+| Name lookups fail in the VM, after some seconds | It has no network. Add `-n user` to `fvm run` or `fvm start` |
+| A server takes seconds to start in a VM without network | It looks up a name first. Have it listen on `localhost`; for Python: `python3 -m http.server --bind localhost 8080` |
 | "No space left on device" | Raise `size` in the recipe, or allow more disk writes with `-q MIB` |
 | A process is killed without a message | Probably out of memory. Raise `memory` in the recipe, and build again |
 
