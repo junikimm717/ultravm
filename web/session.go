@@ -107,7 +107,7 @@ func (h *handler) startSession(size terminalSize, whenEnded func()) (*session, e
 	}
 	s.metrics = &vmMetrics{
 		number: s.number, pid: command.Process.Pid, started: now, unshown: &s.unshown,
-		forVisitor: make(chan event, 1),
+		forVisitor: make(chan event, 1), measure: make(chan struct{}, 1),
 	}
 	h.telemetry.add(s.metrics)
 	h.sessions.Store(s.token, s)

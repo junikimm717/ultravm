@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"embed"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -27,6 +28,8 @@ const contentPolicy = "default-src 'none'; script-src 'self'; style-src 'self' '
 	"connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; " +
 	"frame-ancestors 'none'"
 
+const maxTokenLength = 100
+
 type handler struct {
 	ctx          context.Context // ends when the server does
 	installation installation
@@ -46,6 +49,7 @@ func newHandler(ctx context.Context, i installation, o options, t *telemetry) *h
 	}
 	h.mux.Handle("GET /", http.FileServerFS(pageFiles()))
 	h.mux.HandleFunc("GET /terminal", h.serveTerminal)
+	h.mux.HandleFunc("POST /leave", h.serveLeave)
 	return h
 }
 
@@ -85,6 +89,20 @@ func (h *handler) serveTerminal(w http.ResponseWriter, r *http.Request) {
 	h.connections.Add(1)
 	defer h.connections.Done()
 	h.serveConnection(socket, clientOf(r, h.options.clientHeader))
+}
+
+// serveLeave ends a session whose page is being closed. The body is its token. Browsers often lose
+// what a page sends through a WebSocket at that moment, but not requests made for this purpose.
+func (h *handler) serveLeave(w http.ResponseWriter, r *http.Request) {
+	token, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxTokenLength))
+	if err != nil {
+		http.Error(w, "not a session", http.StatusBadRequest)
+		return
+	}
+	if known, ok := h.sessions.Load(string(token)); ok {
+		known.(*session).stop(endedByVisitor)
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // waitForGoodbyes gives visitors the time to learn that the server ends.

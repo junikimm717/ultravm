@@ -29,16 +29,18 @@ const (
 )
 
 type fromBrowser struct {
-	Type string // "hello", "resize", "shown", "performance" or "leave"
+	Type string // "hello", "resize", "shown", "performance", "timing" or "leave"
 
 	Session       string // hello: the token of the session to continue, or empty for a new one
 	Bytes         int64  // hello: all output that arrived. shown: all output that was shown
 	Rows, Columns uint16 // hello, resize
 	Wanted        bool   // performance: whether to send how the VM performs
+
+	browserTiming // timing: the answer to "measure"
 }
 
 type toBrowser struct {
-	Type string `json:"type"` // "started", "alive", "performance" or "ended"
+	Type string `json:"type"` // "started", "alive", "measure", "performance" or "ended"
 
 	Session    string  `json:"session,omitempty"`     // started
 	Seconds    float64 `json:"seconds,omitempty"`     // started: how long the VM may still run
@@ -166,6 +168,7 @@ func (s *session) attach(c *connection, received int64) bool {
 		}
 		c.sent.Store(received)
 		previous, s.connection = s.connection, c
+		s.metrics.latency.connected()
 	})
 	if previous != nil {
 		previous.socket.CloseNow()
@@ -179,6 +182,7 @@ func (s *session) detach(c *connection) {
 		if s.connection == c {
 			s.connection, s.lostAt = nil, time.Now()
 			s.metrics.watched.Store(false)
+			s.metrics.latency.disconnected()
 		}
 	})
 }
@@ -191,40 +195,45 @@ func (c *connection) sendAll() {
 	defer ticker.Stop()
 	reported, err := c.sendStarted()
 	for err == nil {
-		// Also has its turn while there is output all the time
-		select {
-		case <-ticker.C:
-			reported, err = c.sendAlive()
-			continue
-		case sample := <-c.session.metrics.forVisitor:
-			err = send(c.socket, toBrowser{Type: "performance", Sample: &sample})
-			continue
-		default:
-		}
 		output, taken, ended, changed := c.next()
-		switch {
-		case len(output) > 0:
-			c.sent.Add(int64(len(output))) // before, because the answer can be fast
-			err = write(c.socket, websocket.MessageBinary, output)
-			continue
-		case ended != nil:
+		hasMore := len(output) > 0
+		if !hasMore && ended != nil {
 			sayGoodbye(c.socket, ended.message)
 			return
-		case taken-reported >= reportTakenEvery:
-			reported, err = c.sendAlive()
-			continue
+		}
+		if hasMore || taken-reported >= reportTakenEvery {
+			changed = alreadyClosed // do not wait below, but let everything there have its turn
 		}
 		select {
-		case <-changed:
 		case <-ticker.C:
 			reported, err = c.sendAlive()
+			continue
 		case sample := <-c.session.metrics.forVisitor:
 			err = send(c.socket, toBrowser{Type: "performance", Sample: &sample})
+			continue
+		case <-c.session.metrics.measure:
+			if c.session.metrics.latency.ask() {
+				err = send(c.socket, toBrowser{Type: "measure"})
+			}
+			continue
 		case <-c.gone:
 			return
+		case <-changed:
+		}
+		if hasMore {
+			c.sent.Add(int64(len(output))) // before, because the answer can be fast
+			err = write(c.socket, websocket.MessageBinary, output)
+		} else if taken-reported >= reportTakenEvery {
+			reported, err = c.sendAlive()
 		}
 	}
 }
+
+var alreadyClosed = func() chan struct{} {
+	closed := make(chan struct{})
+	close(closed)
+	return closed
+}()
 
 // next returns what there is to send, and what to wait for if there is nothing.
 func (c *connection) next() (output []byte, taken int64, ended *ending, changed chan struct{}) {
@@ -322,6 +331,7 @@ func (c *connection) receiveInput(data []byte) (err error) {
 			return
 		}
 		s.lastInput = time.Now()
+		s.metrics.latency.typed(data)
 		s.input = append(s.input, data)
 		s.untaken += len(data)
 	})
@@ -339,6 +349,8 @@ func (c *connection) receiveMessage(text []byte, t *telemetry) (err error) {
 		resize(s.terminal, message.size()) // see serveConnection()
 	case "performance":
 		t.setWatched(s.metrics, message.Wanted)
+	case "timing":
+		s.metrics.latency.answered(message.browserTiming)
 	case "leave":
 		return endedByVisitor
 	case "shown":

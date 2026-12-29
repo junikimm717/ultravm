@@ -2,6 +2,7 @@
 // The page: shows the terminal, and what state its session is in.
 
 import { Session } from "./connection.js";
+import { Timing } from "./timing.js";
 import { FitAddon } from "./xterm/addon-fit.mjs";
 import { Terminal } from "./xterm/xterm.mjs";
 
@@ -43,6 +44,7 @@ const fit = new FitAddon();
 const encoder = new TextEncoder();
 
 let session = null;
+let timing = null;
 let clock = 0;
 let hasTyped = false;
 
@@ -86,23 +88,22 @@ function finish(reason) {
   page.again.focus();
 }
 
-function readable(bytes) {
-  const units = ["B", "KB", "MB", "GB"];
-  let unit = 0;
-  while (bytes >= 1000 && unit < units.length - 1) {
-    bytes /= 1000;
-    unit++;
+function duration(ms) {
+  if (!ms) {
+    return "–";
   }
-  return `${bytes.toFixed(unit === 0 || bytes >= 100 ? 0 : 1)} ${units[unit]}`;
+  return ms < 1000 ? `${Math.max(1, Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`;
 }
 
 function showPerformance(sample) {
-  page.start.textContent = `${(sample.start_ms ?? 0).toFixed(0)} ms`;
+  page.key.textContent = duration(sample.key_ms);
+  page.network.textContent = duration(sample.network_ms);
+  page.vm.textContent = duration(sample.vm_ms);
+  page.ready.textContent = duration(sample.ready_ms);
+  page.start.textContent = duration(sample.start_ms);
   const cpu = sample.cpu_percent; // missing at first, because it needs two samples
   page.cpu.textContent = cpu === undefined ? "–" : `${Math.round(cpu)}%`;
-  page.memory.textContent = readable(sample.memory_mib * 1024 * 1024);
-  page.typed.textContent = readable(sample.terminal_in_bytes);
-  page.printed.textContent = readable(sample.terminal_out_bytes);
+  page.memory.textContent = `${Math.round(sample.memory_mib)} MB`;
 }
 
 // The server only measures while this is open.
@@ -126,10 +127,19 @@ function start() {
   fit.fit();
   terminal.focus();
 
+  const current = new Timing(timing === null);
+  timing = current;
   const url = new URL("terminal", location.href);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  session = new Session(url, size(), {
-    output: (bytes, whenShown) => terminal.write(bytes, whenShown),
+  session = new Session(url.href, size(), {
+    output: (bytes, whenShown) => {
+      const { shown } = current.output();
+      terminal.write(bytes, () => {
+        shown();
+        whenShown();
+      });
+    },
+    timing: () => current.values(),
     running: (secondsLeft) => {
       show("running");
       startClock(secondsLeft);
@@ -143,7 +153,10 @@ function start() {
 
 terminal.loadAddon(fit);
 terminal.open(page.terminal);
-terminal.onData((text) => typeKeys(encoder.encode(text)));
+terminal.onData((text) => {
+  timing.typed(text);
+  typeKeys(encoder.encode(text));
+});
 terminal.onBinary((text) => typeKeys(Uint8Array.from(text, (byte) => byte.charCodeAt(0))));
 terminal.onResize(() => session?.resize(size()));
 terminal.attachCustomKeyEventHandler((event) => {

@@ -58,13 +58,14 @@ func fakeInstallation(t *testing.T) installation {
 
 // browser is one visitor.
 type browser struct {
-	t       *testing.T
-	socket  *websocket.Conn
-	started toBrowser
-	samples []event
-	screen  bytes.Buffer
-	ended   string // the message, once the VM has ended
-	lazy    bool   // does not tell the server that it has shown the output
+	t        *testing.T
+	socket   *websocket.Conn
+	started  toBrowser
+	samples  []event
+	slowness time.Duration // before answering how fast it is
+	screen   bytes.Buffer
+	ended    string // the message, once the VM has ended
+	lazy     bool   // does not tell the server that it has shown the output
 }
 
 func connect(t *testing.T, url string, header http.Header) *websocket.Conn {
@@ -132,6 +133,11 @@ func (b *browser) waitUntil(what string, condition func() bool) {
 		}
 		if message.Type == "started" {
 			b.started = message
+		}
+		if message.Type == "measure" {
+			time.Sleep(b.slowness)
+			b.socket.Write(context.Background(), websocket.MessageText, []byte(
+				`{"type":"timing","pageMs":50,"connectMs":20,"readyMs":120,"keyMs":-7}`))
 		}
 		if message.Type == "ended" {
 			b.ended = message.Message
@@ -275,6 +281,37 @@ func TestProgramEndsWhenVisitorLeaves(t *testing.T) {
 	if exists() {
 		t.Error("the program still runs")
 	}
+}
+
+func TestLeavingWithoutTheConnection(t *testing.T) {
+	s := startSite(t, fakeInstallation(t), nil)
+	b := visit(t, s, nil)
+	b.waitFor("$")
+	b.socket.CloseNow()
+	leave := func(token string) int {
+		response, err := http.Post(s.URL+"/leave", "text/plain", strings.NewReader(token))
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		return response.StatusCode
+	}
+	session := s.only(t)
+	leave("guessed")
+	if status := leave(strings.Repeat("x", 1000)); status != http.StatusBadRequest {
+		t.Errorf("a token that is too long gives status %d", status)
+	}
+	time.Sleep(200 * time.Millisecond)
+	hasEnded := func() bool {
+		session.mutex.Lock()
+		defer session.mutex.Unlock()
+		return session.ended != nil
+	}
+	if hasEnded() {
+		t.Fatal("somebody without the token has ended the session")
+	}
+	leave(b.started.Session)
+	eventually(t, "the VM ends", hasEnded)
 }
 
 func TestOutputWaitsForTheBrowser(t *testing.T) {

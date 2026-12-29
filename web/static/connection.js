@@ -36,10 +36,12 @@ export class Session {
   #retry = 0; // timer
   #attempts = 0;
   #lostAt = 0;
+  #createdAt = performance.now();
+  #connectMs = 0;
   #grace = 30_000; // ms. The server says how long it really is
 
   // on.output(bytes, whenShown), on.running(secondsLeft), on.lost(), on.sample(sample),
-  // on.ended(message)
+  // on.ended(message), and on.timing(), which returns what the page has measured
   constructor(url, size, on) {
     this.#url = url;
     this.#size = size;
@@ -67,6 +69,10 @@ export class Session {
   // The visitor does not want this session any more.
   leave() {
     this.#send({ type: "leave" });
+    if (this.#token) {
+      // Arrives even if the page is being closed, or the connection is broken
+      navigator.sendBeacon(new URL("leave", this.#url.replace(/^ws/, "http")), this.#token);
+    }
     this.#finish();
   }
 
@@ -169,6 +175,9 @@ export class Session {
         this.#forgetInput(message.taken);
         this.#sendInput();
         break;
+      case "measure":
+        this.#send({ type: "timing", connectMs: this.#connectMs, ...this.#on.timing() });
+        break;
       case "performance":
         this.#on.sample(message.sample);
         break;
@@ -181,6 +190,7 @@ export class Session {
 
   #start(message) {
     this.#socket.isGreeted = true;
+    this.#connectMs ||= performance.now() - this.#createdAt;
     this.#token = message.session;
     this.#grace = message.grace_s * 1000;
     this.#silenceLimit = message.heartbeat_s * SILENT_HEARTBEATS * 1000;

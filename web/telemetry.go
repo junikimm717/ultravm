@@ -33,8 +33,21 @@ type event struct {
 	Event string    `json:"event"` // "server", "vm_started", "vm_sample" or "vm_ended"
 	Time  time.Time `json:"time"`
 
-	VM        int64    `json:"vm,omitempty"`
-	StartMs   float64  `json:"start_ms,omitempty"` // until the first output
+	VM int64 `json:"vm,omitempty"`
+
+	// Until it was usable. See browserTiming
+	ReadyMs   float64 `json:"ready_ms,omitempty"`
+	PageMs    float64 `json:"page_ms,omitempty"`
+	ConnectMs float64 `json:"connect_ms,omitempty"`
+	StartMs   float64 `json:"start_ms,omitempty"` // of the VM, until its first output
+
+	// While it is used
+	KeyMs      float64  `json:"key_ms,omitempty"`     // from a key press until it shows
+	NetworkMs  *float64 `json:"network_ms,omitempty"` // to the browser and back
+	VMMs       *float64 `json:"vm_ms,omitempty"`      // from a key's arrival to the VM's output
+	IsAway     bool     `json:"away,omitempty"`       // the connection is broken
+	Reconnects int      `json:"reconnects,omitempty"`
+
 	UptimeS   float64  `json:"uptime_s,omitempty"`
 	CPUPct    *float64 `json:"cpu_percent,omitempty"` // 100 is one CPU core
 	CPUs      *float64 `json:"cpu_s,omitempty"`       // since the start
@@ -61,6 +74,8 @@ type vmMetrics struct {
 	unshown           *atomic.Int64
 	watched           atomic.Bool // the visitor wants to see samples
 	forVisitor        chan event
+	latency           latency
+	measure           chan struct{} // has something in it when it is time to ask the browser
 
 	// Only for the sampler
 	lastCPU    float64
@@ -110,6 +125,7 @@ func (t *telemetry) remove(vm *vmMetrics, reason string) {
 }
 
 func (t *telemetry) countOutput(vm *vmMetrics, bytes int) {
+	vm.latency.printed()
 	vm.outBytes.Add(int64(bytes))
 	if vm.startedMicros.Load() == 0 {
 		vm.startedMicros.Store(max(time.Since(vm.started).Microseconds(), 1))
@@ -121,12 +137,14 @@ func (t *telemetry) countOutput(vm *vmMetrics, bytes int) {
 
 func (vm *vmMetrics) describe(name string) event {
 	in, out := vm.inBytes.Load(), vm.outBytes.Load()
-	return event{
+	e := event{
 		Event: name, Time: time.Now(), VM: vm.number,
 		StartMs: float64(vm.startedMicros.Load()) / 1000,
 		UptimeS: *rounded(time.Since(vm.started).Seconds()),
 		InBytes: &in, OutBytes: &out,
 	}
+	vm.latency.describe(&e)
+	return e
 }
 
 // ---- readers
@@ -295,6 +313,10 @@ func (t *telemetry) publishServer(count int) {
 func (vm *vmMetrics) sample() event {
 	now := time.Now()
 	e := vm.describe("vm_sample")
+	select {
+	case vm.measure <- struct{}{}: // for the next sample
+	default:
+	}
 	unshown := vm.unshown.Load()
 	e.Unshown = &unshown
 	usage := usageOf(vm.pid)

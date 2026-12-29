@@ -79,3 +79,34 @@ func TestSuspiciousStartsAndEndings(t *testing.T) {
 		t.Errorf("want one alert for the starts and one for the crash, got %q", alerts)
 	}
 }
+
+func TestSlowness(t *testing.T) {
+	for _, c := range []struct {
+		name                     string
+		readyMs, networkMs, vmMs float64
+		seconds                  int
+		want                     string
+	}{
+		{"fast", 200, 40, 2, 60, ""},
+		{"slow for a moment", 200, 900, 2, 5, ""},
+		{"bad network", 200, 900, 2, 60, "VM 1 is slow for its visitor, because of the network"},
+		{"overloaded server", 200, 40, 700, 60, "VM 1 is slow for its visitor, because of the VM"},
+		{"slow to load", 8000, 40, 2, 60,
+			"VM 1 was ready only after 8.0 s (page 1.0 s, connection -, VM 6.0 s)"},
+	} {
+		var alerts []string
+		w := newWatcher(func(_ time.Time, text string) { alerts = append(alerts, text) })
+		zero, bytes, start := 0.0, int64(1), time.Now()
+		for second := range c.seconds {
+			w.handle(event{
+				Event: "vm_sample", VM: 1, Time: start.Add(time.Duration(second) * time.Second),
+				CPUPct: &zero, CPUs: &zero, MemoryMiB: &zero, InBytes: &bytes, OutBytes: &bytes,
+				NetworkMs: &c.networkMs, VMMs: &c.vmMs,
+				ReadyMs: c.readyMs, PageMs: 1000, StartMs: 6000,
+			})
+		}
+		if got := strings.Join(alerts, "|"); got != c.want {
+			t.Errorf("%s: alerts %q, want %q", c.name, got, c.want)
+		}
+	}
+}

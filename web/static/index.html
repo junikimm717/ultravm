@@ -26,11 +26,19 @@
       </button>
     </header>
     <dl id="performance" hidden>
-      <div><dt>Started in</dt><dd id="start">–</dd></div>
+      <div class="main" title="From a key press until it shows. Type something to measure it">
+        <dt>Typing delay</dt><dd id="key">–</dd>
+      </div>
+      <div title="From here to the server and back"><dt>Network</dt><dd id="network">–</dd></div>
+      <div title="From the arrival of a key until this computer answers">
+        <dt>Computer</dt><dd id="vm">–</dd>
+      </div>
+      <div class="main" title="From opening the page until you could type">
+        <dt>Ready after</dt><dd id="ready">–</dd>
+      </div>
+      <div title="Its part of that"><dt>Starting it</dt><dd id="start">–</dd></div>
       <div title="100% is one processor core"><dt>CPU</dt><dd id="cpu">–</dd></div>
       <div title="What it takes on the server"><dt>Memory</dt><dd id="memory">–</dd></div>
-      <div><dt>Typed</dt><dd id="typed">–</dd></div>
-      <div><dt>Printed</dt><dd id="printed">–</dd></div>
     </dl>
     <main>
       <div id="terminal"></div>

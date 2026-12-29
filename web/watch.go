@@ -101,20 +101,17 @@ func (v *viewer) follow(address string) error {
 func (w *watcher) table() string {
 	var out strings.Builder
 	s := w.server
-	fmt.Fprintf(&out, "%s%d of %d VMs%s   free memory: %d MiB   load: %.2f   %s\n\n", bold,
+	fmt.Fprintf(&out, "%s%d of %d VMs%s   free memory: %d MiB   load: %.2f   %s\n", bold,
 		*s.VMs, s.MaxVMs, plain, s.AvailableMiB, *s.Load, s.Time.Local().Format(time.TimeOnly))
-	fmt.Fprintf(&out, "%6s %9s %8s %7s %9s %9s %10s\n",
-		"VM", "running", "start ms", "CPU %", "CPU s", "MiB", "output/s")
+	fmt.Fprintf(&out, "ready after: %s   typing delay: %s\n\n",
+		summary(w.readyMs), summary(w.currentKeyMs()))
+	fmt.Fprintf(&out, "%s%22s%26s%38s%s\n", bold, "", "TYPING DELAY", "READY AFTER", plain)
+	fmt.Fprintf(&out, "%5s %8s %7s %8s %8s %8s %9s %8s %8s %8s %6s %6s %9s\n",
+		"VM", "running", "breaks", "total", "network", "VM", "total", "page", "connect", "VM",
+		"CPU %", "MiB", "output/s")
 	for _, number := range slices.Sorted(maps.Keys(w.vms)) {
 		vm := w.vms[number]
-		e := vm.last
-		cpu := "-"
-		if e.CPUPct != nil {
-			cpu = fmt.Sprintf("%.0f", *e.CPUPct)
-		}
-		running := time.Duration(e.UptimeS * float64(time.Second)).Round(time.Second)
-		row := fmt.Sprintf("%6d %9s %8.1f %7s %9.1f %9.0f %10s",
-			number, running, e.StartMs, cpu, *e.CPUs, *e.MemoryMiB, readable(vm.outPerS))
+		row := vm.row()
 		if len(vm.alerts) > 0 {
 			kinds := slices.Sorted(maps.Values(vm.alerts))
 			row = red + row + "  " + strings.Join(kinds, "; ") + plain
@@ -122,6 +119,51 @@ func (w *watcher) table() string {
 		out.WriteString(row + "\n")
 	}
 	return out.String()
+}
+
+func (vm *watchedVM) row() string {
+	e := vm.last
+	cpu := "-"
+	if e.CPUPct != nil {
+		cpu = fmt.Sprintf("%.0f", *e.CPUPct)
+	}
+	network := duration(valueOf(e.NetworkMs))
+	if e.IsAway {
+		network = "away"
+	}
+	running := time.Duration(e.UptimeS * float64(time.Second)).Round(time.Second)
+	return fmt.Sprintf("%5d %8s %7d %8s %8s %8s %9s %8s %8s %8s %6s %6.0f %9s",
+		e.VM, running, e.Reconnects, duration(e.KeyMs), network, duration(valueOf(e.VMMs)),
+		duration(e.ReadyMs), duration(e.PageMs), duration(e.ConnectMs), duration(e.StartMs),
+		cpu, *e.MemoryMiB, readable(vm.outPerS))
+}
+
+func valueOf(value *float64) float64 {
+	if value == nil {
+		return 0
+	}
+	return *value
+}
+
+func duration(ms float64) string {
+	switch {
+	case ms <= 0:
+		return "-"
+	case ms < 10:
+		return fmt.Sprintf("%.1f ms", ms)
+	case ms < 1000:
+		return fmt.Sprintf("%.0f ms", ms)
+	}
+	return fmt.Sprintf("%.1f s", ms/1000)
+}
+
+func summary(values []float64) string {
+	if len(values) == 0 {
+		return "-"
+	}
+	sorted := slices.Sorted(slices.Values(values))
+	return fmt.Sprintf("median %s, slowest %s (%d VMs)",
+		duration(sorted[len(sorted)/2]), duration(sorted[len(sorted)-1]), len(sorted))
 }
 
 func alertList(alerts []string) string {

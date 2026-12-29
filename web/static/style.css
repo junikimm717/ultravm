@@ -113,6 +113,11 @@ button:focus-visible {
   gap: 8px;
 }
 
+#performance .main dd {
+  font-weight: 600;
+  color: var(--accent);
+}
+
 dt {
   color: var(--quiet);
 }

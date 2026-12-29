@@ -18,7 +18,8 @@ import (
 )
 
 const usage = `usage: fvm-web [options]
-       fvm-web watch [ADDRESS]    see how the VMs perform, and what looks suspicious
+       fvm-web watch [ADDRESS]    see how fast the VMs are for their visitors, and
+                              what looks suspicious
 
 Serves a web page with a terminal. Every visitor gets a virtual machine of their own, which is
 thrown away when they leave.

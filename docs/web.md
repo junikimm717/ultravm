@@ -66,8 +66,21 @@ Visitors can open "Performance" on the page and see the figures of their own VM.
 
     fvm-web watch
 
-This shows a table that is always up to date, and rings the terminal's bell when something looks suspicious:
+This shows a table that is always up to date. First comes what visitors experience:
 
+| | Total | Parts |
+|---|---|---|
+| Typing delay | From a key press until it shows on the visitor's screen. The middle one of the last 15 keys | The network to the visitor and back, and the VM |
+| Ready after | From opening the page until there is a prompt | Loading the page, connecting, and starting the VM |
+
+Then come broken connections, CPU, memory and output. The first line sums up the load times of the last 100 VMs. The totals
+are measured by the visitor's browser, so a visitor could send wrong ones about their own VM. The time to log in at a proxy is
+not included.
+
+It rings the terminal's bell when something is slow or looks suspicious:
+
+- typing is slow for a visitor (300 ms) for 10 seconds, and whether the network or the VM is to blame
+- a VM took longer than 5 seconds until it was ready
 - a VM keeps a processor busy for a minute, above all if nobody is typing. That is what mining looks like, but also a long
   build
 - it uses more than 80% of its memory, or floods the terminal with more than 5 MiB/s for 10 seconds
