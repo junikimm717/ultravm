@@ -69,8 +69,9 @@ test: all test-programs ## run the tests in real VMs. Needs /dev/kvm and passt
 test-crash: all ## end VMs at random moments while their disk grows. After "make test"
 	tests/crash.py
 
-test-swarm: all ## test ultravm with real VMs. Needs Go and /dev/kvm
-	cd swarm && go test -race -count=1 .
+test-swarm: all ## test ultravm, simulated and with real VMs. Needs Go 1.25 and /dev/kvm
+	cd swarm && go test -count=1 -run 'Simulated|Rule' . -seeds 1000
+	cd swarm && go test -race -count=1 -skip Simulated .
 
 test-web: all ## test the web server, also with real VMs. Needs Go and /dev/kvm
 	cd web && go test -race -count=1 . -args -real

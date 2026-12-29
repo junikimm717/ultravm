@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -19,15 +20,24 @@ import (
 const beUltravm = "ULTRAVM_TEST_IS_PROGRAM" // then this test program is ultravm itself
 
 func TestMain(m *testing.M) {
+	if os.Getenv(beSSH) != "" {
+		playSSH()
+	}
 	if os.Getenv(beUltravm) != "" {
 		main()
 		return
 	}
-	if err := prepare(); err != nil {
-		fmt.Fprintln(os.Stderr, "cannot prepare the test:", err)
-		os.Exit(1)
-	}
 	os.Exit(m.Run())
+}
+
+var prepared = sync.OnceValue(prepare)
+
+// needVMs is for tests that start some.
+func needVMs(t *testing.T) {
+	t.Helper()
+	if err := prepared(); err != nil {
+		t.Fatal("cannot prepare the image: ", err)
+	}
 }
 
 func prepare() error {
@@ -144,6 +154,7 @@ func waitUntil(t *testing.T, what string, condition func() bool) {
 }
 
 func TestResultsOfEachJob(t *testing.T) {
+	needVMs(t)
 	directory := t.TempDir()
 	for _, idea := range []string{"good", "bad idea"} {
 		path := filepath.Join(directory, idea)
@@ -176,6 +187,7 @@ func TestResultsOfEachJob(t *testing.T) {
 }
 
 func TestResultsBelowTheInput(t *testing.T) {
+	needVMs(t)
 	directory := t.TempDir()
 	os.WriteFile(filepath.Join(directory, "input"), []byte("x"), 0o644)
 	for _, name := range []string{"first", "second"} {
@@ -191,6 +203,7 @@ func TestResultsBelowTheInput(t *testing.T) {
 }
 
 func TestLimits(t *testing.T) {
+	needVMs(t)
 	results := filepath.Join(t.TempDir(), "results")
 	script := `case {} in
 		1) sleep 60 ;;
@@ -218,6 +231,7 @@ func TestLimits(t *testing.T) {
 // startSleepers returns a swarm in which one job has ended, three run, and two wait.
 func startSleepers(t *testing.T) (swarm *exec.Cmd, results string, vms []int) {
 	t.Helper()
+	needVMs(t)
 	results = filepath.Join(t.TempDir(), "results")
 	swarm = ultravm("run", "--count", "6", "-j", "3", "--results", results, "-i", ".", "test", "--",
 		"sh", "-c", "echo x >> /root/x; cat /root/x; [ {} = 1 ] || [ -e again ] || sleep 60")
@@ -282,6 +296,7 @@ func TestResume(t *testing.T) {
 }
 
 func TestMistakesStartNothing(t *testing.T) {
+	needVMs(t)
 	results := filepath.Join(t.TempDir(), "results")
 	for _, arguments := range [][]string{
 		{"test", "--", "true"},

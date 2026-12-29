@@ -4,7 +4,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -47,6 +46,11 @@ type event struct {
 	Exit      *int     `json:"exit_status,omitempty"`
 	Seconds   float64  `json:"seconds,omitempty"`
 	Truncated bool     `json:"output_truncated,omitempty"`
+	Reason    string   `json:"reason,omitempty"` // if it could not run
+	// Only if the swarm runs on several machines. See protocol.go.
+	Machine string `json:"machine,omitempty"`
+	Boot    string `json:"boot,omitempty"`
+	Attempt int    `json:"attempt,omitempty"`
 }
 
 // recorder appends to the record, for many jobs at once.
@@ -77,34 +81,47 @@ func (r *recorder) add(e event) error {
 	return err
 }
 
+// addDurably returns when a power failure can no longer undo it.
+func (r *recorder) addDurably(events []event) error {
+	if len(events) == 0 {
+		return nil
+	}
+	for _, e := range events {
+		if err := r.add(e); err != nil {
+			return err
+		}
+	}
+	return r.file.Sync()
+}
+
 // readRecord returns the last event of each job, at the index of its number minus 1.
 func (s *swarm) readRecord() ([]event, error) {
 	events := make([]event, len(s.Inputs))
 	for i, input := range s.Inputs {
 		events[i] = event{Job: job(i + 1), Input: input, State: waiting}
 	}
-	file, err := os.Open(filepath.Join(s.directory, recordFile))
+	text, err := os.ReadFile(filepath.Join(s.directory, recordFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return events, nil
 	}
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	lines := bufio.NewReader(file)
-	for {
-		line, err := lines.ReadBytes('\n')
-		var e event
-		if json.Unmarshal(line, &e) == nil && e.Job >= 1 && int(e.Job) <= len(events) {
+	for _, e := range parseEvents(text) {
+		if e.Job >= 1 && int(e.Job) <= len(events) {
 			events[e.Job-1] = e
 		}
-		if err == io.EOF {
-			return events, nil
-		}
-		if err != nil {
-			return nil, err
+	}
+	return events, err
+}
+
+// parseEvents leaves out what is not complete, because somebody was killed while writing it.
+func parseEvents(text []byte) []event {
+	var events []event
+	for line := range bytes.Lines(text) {
+		var e event
+		if json.Unmarshal(line, &e) == nil {
+			events = append(events, e)
 		}
 	}
+	return events
 }
 
 type summary struct {
@@ -215,4 +232,13 @@ func printable(text string, limit int) string {
 		}
 	}
 	return string(characters)
+}
+
+// note tells people what happens, below the line with the progress.
+func (s *swarm) note(format string, arguments ...any) {
+	clearLine := ""
+	if isTerminal(os.Stderr) {
+		clearLine = "\r\033[K"
+	}
+	fmt.Fprintf(os.Stderr, clearLine+"ultravm: "+format+"\n", arguments...)
 }

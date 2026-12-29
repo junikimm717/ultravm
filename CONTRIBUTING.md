@@ -85,7 +85,8 @@ Check your work, but do not run everything after every change. Each line include
 | While you work | The tests of what you change: `tests/run.sh --only TEXT`, where TEXT is part of their names. `cd web && go test -run NAME .` | seconds |
 | Before a commit | `make lint`, and `make test` once | 25 s |
 | ... if you changed `web/`, or `src/agent/multiplexer.*` | `make test-web` | 15 s |
-| ... if you changed `swarm/`, or how `fvm run` works | `make test-swarm` | 5 s |
+| ... if you changed `swarm/`, or how `fvm run` works | `make test-swarm` | 1 min |
+| ... if you changed the rules in `swarm/protocol.go`, or the simulation | `tests/swarm_mutants.py` | 2 min |
 | ... if you changed how `fastvm` handles data of the guest | `make fuzz` | 1 min |
 | ... if you changed its filters or the rules for direct connections | `make test-policy` | 1 min |
 | ... if you changed how disks grow, or our patches to ext4 | `make test-crash` | 30 s |

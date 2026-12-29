@@ -81,7 +81,8 @@ func (l *limitedFile) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-func (s *swarm) fvmArguments(j job) []string {
+// fvmArguments needs the directory for the results of the job.
+func (s *swarm) fvmArguments(j job, directory string) []string {
 	input := s.input(j)
 	arguments := []string{"run", "-t", strconv.FormatFloat(s.TimeLimit, 'f', -1, 64)}
 	if s.TimeLimit == 0 {
@@ -97,7 +98,7 @@ func (s *swarm) fvmArguments(j job) []string {
 	add("-w", s.Directory)
 	add("-i", strings.ReplaceAll(s.Input, inputMark, input))
 	if s.Output != "" {
-		add("-o", s.Output+"="+filepath.Join(s.jobDirectory(j), "files"))
+		add("-o", s.Output+"="+filepath.Join(directory, "files"))
 	}
 	for _, variable := range s.Variables {
 		add("-e", variable)
@@ -128,46 +129,53 @@ func (s *swarm) classify(err error) (jobState, *int) {
 	return failedState, &status
 }
 
+// execute runs a job, with its results in a directory that it creates. Returns an error only if the
+// job has not run. If ctx has ended, the result says nothing about the job.
+func (s *swarm) execute(ctx context.Context, fvm string, j job, directory string) (event, error) {
+	if err := os.Mkdir(directory, 0o700); err != nil {
+		return event{}, err
+	}
+	var outputs [2]*limitedFile
+	for i, name := range []string{"out", "err"} {
+		file, err := os.Create(filepath.Join(directory, name))
+		if err != nil {
+			return event{}, err
+		}
+		defer file.Close()
+		outputs[i] = &limitedFile{file: file, left: s.OutputLimit << 20}
+	}
+	command := exec.CommandContext(ctx, fvm, s.fvmArguments(j, directory)...)
+	command.Dir = s.WorkingDir
+	command.Stdout, command.Stderr = outputs[0], outputs[1]
+	command.WaitDelay = leftoverTimeLimit
+
+	begin := time.Now()
+	if err := startBound(command); err != nil {
+		return event{}, fmt.Errorf("cannot run %s: %w", fvm, err)
+	}
+	err := command.Wait()
+	result := event{Job: j, Input: s.input(j), Seconds: time.Since(begin).Seconds()}
+	result.State, result.Exit = s.classify(err)
+	result.Truncated = outputs[0].truncated || outputs[1].truncated
+	return result, nil
+}
+
 // runJob returns an error only if there is no point in going on with the others.
 func (s *swarm) runJob(ctx context.Context, fvm string, j job, record *recorder) error {
 	directory := s.jobDirectory(j)
 	if err := os.RemoveAll(directory); err != nil { // from an earlier try
 		return err
 	}
-	if err := os.Mkdir(directory, 0o700); err != nil {
-		return err
-	}
-	var outputs [2]*limitedFile
-	for i, name := range []string{"out", "err"} {
-		file, err := os.Create(filepath.Join(directory, name))
-		if err != nil {
-			return err
-		}
-		defer file.Close()
-		outputs[i] = &limitedFile{file: file, left: s.OutputLimit << 20}
-	}
-	command := exec.CommandContext(ctx, fvm, s.fvmArguments(j)...)
-	command.Dir = s.WorkingDir
-	command.Stdout, command.Stderr = outputs[0], outputs[1]
-	command.WaitDelay = leftoverTimeLimit
-
-	begin := time.Now()
 	if err := record.add(event{Job: j, Input: s.input(j), State: running}); err != nil {
 		return err
 	}
-	if err := startBound(command); err != nil {
-		if ctx.Err() != nil {
-			return nil
-		}
-		return fmt.Errorf("cannot run %s: %w", fvm, err)
-	}
-	err := command.Wait()
+	result, err := s.execute(ctx, fvm, j, directory)
 	if ctx.Err() != nil {
-		return nil // we have ended it, so this says nothing about the job
+		return nil
 	}
-	result := event{Job: j, Input: s.input(j), Seconds: time.Since(begin).Seconds()}
-	result.State, result.Exit = s.classify(err)
-	result.Truncated = outputs[0].truncated || outputs[1].truncated
+	if err != nil {
+		return err
+	}
 	return record.add(result)
 }
 
@@ -184,9 +192,10 @@ func tryImage(fvm string, s *swarm) error {
 	}
 	command := exec.Command(fvm, append(arguments, s.Image, "--", "true")...)
 	command.Dir = s.WorkingDir
-	command.Stderr = os.Stderr
+	complaints := &lastWords{} // a person may read them on another computer
+	command.Stderr = complaints
 	if err := command.Run(); err != nil {
-		return errors.New("cannot start a VM, see above. No job has been started")
+		return fmt.Errorf("cannot start a VM: %s", complaints)
 	}
 	return nil
 }
@@ -196,7 +205,11 @@ func (s *swarm) work(ctx context.Context, fvm string, jobs []job, record *record
 	defer cancel(nil)
 	queue := make(chan job)
 	var workers sync.WaitGroup
-	for range min(s.AtOnce, len(jobs)) {
+	atOnce := s.AtOnce
+	if atOnce == 0 {
+		atOnce = runtime.NumCPU()
+	}
+	for range min(atOnce, len(jobs)) {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
@@ -223,10 +236,14 @@ func (s *swarm) work(ctx context.Context, fvm string, jobs []job, record *record
 	return nil
 }
 
+func isTerminal(file *os.File) bool {
+	info, err := file.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
 // showProgress rewrites one line of the terminal until the result is closed.
 func (s *swarm) showProgress() (stop func()) {
-	info, err := os.Stderr.Stat()
-	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
+	if !isTerminal(os.Stderr) {
 		return func() {}
 	}
 	done, finished := make(chan struct{}), make(chan struct{})
@@ -289,7 +306,11 @@ func runJobs(fvm string, s *swarm, isWanted func(jobState) bool, asJSON bool) (i
 	ctx, cancel := signal.NotifyContext(context.Background(), stopSignals()...)
 	defer cancel()
 	stopProgress := s.showProgress()
-	err = s.work(ctx, fvm, jobs, record)
+	if len(s.Machines) > 0 {
+		err = s.runOnMachines(ctx, record, isWanted)
+	} else {
+		err = s.work(ctx, fvm, jobs, record)
+	}
 	stopProgress()
 	if err != nil {
 		return ultravmFailed, err

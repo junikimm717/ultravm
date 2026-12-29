@@ -104,6 +104,8 @@ host with the agent in the VM:
 - `pull` receives an archive that the guest made, and unpacks it with the host's `tar`, always into a new directory. The
   content can still be hostile: symbolic links that point elsewhere, build scripts, git hooks.
 - `pull` has no size limit, so a guest can fill your disk with it. `-t` limits how long it takes.
+- `ultravm --on` sends the input to other machines over `ssh`, and unpacks what comes back like `pull` does. Workers there listen on a
+  Unix socket that only your user can open.
 - Snapshots contain all of the guest's memory. Only your user can read them.
 
 ## How it is tested

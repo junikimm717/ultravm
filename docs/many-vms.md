@@ -54,7 +54,7 @@ Good to know:
   no limits are not counted.
 - Not counted are the few MB that each VM needs besides its own memory, the internet connection (`-n user`), and VMs that
   prepare an image.
-- The limits are for one user on one computer. Neither `fvm` nor `ultravm` spreads VMs over several computers.
+- The limits are for one user on one computer. `ultravm` can [spread jobs over several computers](swarms.md#on-several-machines), each with limits of its own.
 
 ## How it works
 

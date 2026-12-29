@@ -44,7 +44,10 @@ type swarm struct {
 	Variables   []string `json:"variables,omitempty"`
 	TimeLimit   float64  `json:"time_limit_seconds"`
 	OutputLimit int64    `json:"output_limit_mib"`
-	AtOnce      int      `json:"jobs_at_once"`
+	AtOnce      int      `json:"jobs_at_once"` // on each machine. 0: one for each processor
+	Machines    []string `json:"machines,omitempty"`
+	Lease       float64  `json:"lease_seconds,omitempty"`
+	Tries       int      `json:"tries,omitempty"`
 }
 
 // job is a number, starting with 1.
@@ -108,13 +111,16 @@ func (s *swarm) fillIn(count int, each string, stdin io.Reader) error {
 		return fmt.Errorf("%s already exists. To continue that swarm: ultravm resume %s",
 			s.directory, s.directory)
 	}
-	if s.AtOnce < 1 || s.TimeLimit < 0 || s.OutputLimit < 0 {
-		return errors.New("-j has to be above 0, and -t and --max-output not below")
+	if s.AtOnce < 0 || s.TimeLimit < 0 || s.OutputLimit < 0 {
+		return errors.New("-j, -t and --max-output cannot be negative")
 	}
 	for _, variable := range s.Variables {
 		if name, _, ok := strings.Cut(variable, "="); !ok || name == "" {
 			return fmt.Errorf("-e needs NAME=VALUE, not %q", variable)
 		}
+	}
+	if err := s.checkMachines(); err != nil {
+		return err
 	}
 	if s.Input != "" && s.Directory == "" {
 		s.Directory = defaultVMDir

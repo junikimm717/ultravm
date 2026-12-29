@@ -11,7 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
+	"strings"
 )
 
 // Exit statuses. fvm uses the last one in the same way.
@@ -57,6 +57,9 @@ type command struct {
 
 var commands = []command{
 	{"run", runCommand}, {"resume", resumeCommand}, {"show", showCommand}, {"stop", stopCommand},
+	// Not in the help: the coordinator calls them on other machines
+	{"connect", connectCommand}, {"worker", workerCommand},
+	{"leash", leashCommand},
 }
 
 func newFlags(name, usage string) *flag.FlagSet {
@@ -72,8 +75,18 @@ func defineRunFlags(flags *flag.FlagSet, s *swarm, count *int, each *string) {
 	flags.IntVar(count, "count", 0, "run this many `jobs`")
 	flags.StringVar(each, "each", "", "run a job for each line of this `file`; - for stdin")
 	flags.StringVar(&s.directory, "results", "", "new `directory` for the results")
-	flags.IntVar(&s.AtOnce, "j", runtime.NumCPU(),
-		"how many `jobs` run at once. More only helps if they often wait for something")
+	flags.IntVar(&s.AtOnce, "j", 0, "how many `jobs` run at once, on each machine (default: the "+
+		"number of\nits processors). More only helps if they often wait for something")
+	flags.Func("on", "run the jobs on these `machines` instead of this one, such as a,user@b.\n"+
+		"Each needs ultravm, the image, and ssh without a password. local is this one",
+		func(machines string) error {
+			s.Machines = append(s.Machines, strings.Split(machines, ",")...)
+			return nil
+		})
+	flags.Float64Var(&s.Lease, "lease", defaultLease.Seconds(), "with --on: after so many "+
+		"`seconds` without contact, a machine ends\nits jobs, and others get them")
+	flags.IntVar(&s.Tries, "tries", defaultTries, "with --on: give a job up after it was lost so "+
+		"many `times`")
 	flags.Float64Var(&s.TimeLimit, "t", 600, "end a job after this many `seconds`; 0: never")
 	flags.StringVar(&s.Input, "i", "", "copy the contents of this `directory` into each VM")
 	flags.StringVar(&s.Output, "o", "", "copy this `directory` of each VM to the results")
@@ -111,10 +124,7 @@ func runCommand(arguments []string) (int, error) {
 	if err := s.fillIn(count, each, os.Stdin); err != nil {
 		return ultravmFailed, err
 	}
-	fvm, err := findFVM()
-	if err == nil {
-		err = tryImage(fvm, &s) // before there is a directory that nobody needs
-	}
+	fvm, err := s.findWorkingFVM() // before there is a directory that nobody needs
 	if err == nil {
 		err = s.create()
 	}
@@ -130,6 +140,7 @@ func resumeCommand(arguments []string) (int, error) {
 		"stopped, had not started, or could not run. Keeps the results of the others.\n\n")
 	failed := flags.Bool("failed", false, "also run those again that failed or took too long")
 	atOnce := flags.Int("j", 0, "how many `jobs` run at once (default: as before)")
+	on := flags.String("on", "", "use these `machines` (default: as before)")
 	asJSON := flags.Bool("json", false, "print the results as JSON at the end")
 	s, err := parseAndLoad(flags, arguments)
 	if err != nil {
@@ -138,9 +149,12 @@ func resumeCommand(arguments []string) (int, error) {
 	if *atOnce > 0 {
 		s.AtOnce = *atOnce
 	}
-	fvm, err := findFVM()
+	if *on != "" {
+		s.Machines = strings.Split(*on, ",")
+	}
+	fvm, err := s.findWorkingFVM()
 	if err == nil {
-		err = tryImage(fvm, s)
+		err = s.checkMachines()
 	}
 	if err != nil {
 		return ultravmFailed, err

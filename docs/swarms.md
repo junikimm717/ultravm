@@ -1,7 +1,7 @@
 # Swarms: many jobs, each in a VM of its own
 
 For people and AI agents who want to try out many things at once, and only care about the results. `ultravm` starts a new VM for
-each job, never more than your computer can take, and collects what comes out.
+each job, never more than your computer can take, and collects what comes out. It can also use [several machines](#on-several-machines).
 
     ultravm run --count 100 --results tries -t 60 -i . dev -- ./try.sh {}
 
@@ -73,10 +73,50 @@ Measured on a laptop with 24 processor threads (Ryzen AI 9 HX 370) and the `play
 | 1000 jobs that each get a C file, compile it, run it, and copy the program out | 9.5 s |
 | 1000 jobs that wait for one second, with `-j 500` | 3.1 s |
 
+## On several machines
+
+    ultravm run --on alice@one,two,three --count 1000 --results tries -i . dev -- ./try.sh {}
+
+The jobs then run on these machines instead of yours. `local` stands for your own. Each machine needs:
+
+- `ssh` access without a password, as with `ssh two true`
+- `ultravm` and `fvm`, installed in the same version, and access to `/dev/kvm`
+- the image, under the same name. [Export it](images.md#share-it) once, and import it on each
+
+The directory from `-i` is sent along, and results come back as soon as a job ends. Machines that are faster get more jobs. `-j` counts
+for each machine. The machines need no open ports besides that of `ssh`, and no contact with each other. The computer that you start
+it on is the coordinator: everything goes through it, so it should have a good connection.
+
+### When something breaks
+
+You do not have to do anything if machines crash or the network fails:
+
+| What happens | What `ultravm` does |
+|---|---|
+| A machine cannot be reached | It goes on for 30 seconds (`--lease`). If there is contact again by then, nothing is lost. Otherwise it ends its VMs by itself, and a moment later others get the jobs |
+| A machine or its worker crashes | Others get the jobs as soon as it is back or its time is over |
+| A worker hangs | A second process ends it, and its VMs with it |
+| VMs fail on a machine | The job is tried again, 5 times in all (`--tries`). If a test VM fails there as well, the machine gets no more jobs |
+| Your computer crashes, or `ultravm` is killed | The machines end their VMs when their time is over. `ultravm resume tries` goes on, and takes over what is still running |
+| No machine can be reached for 10 minutes | It gives up. `resume` goes on later |
+
+Two things are certain as long as only one `ultravm` runs the swarm: each job has exactly one result, and never runs twice at the
+same time. But it can run again after it was interrupted. If your jobs change something outside of their VM, such as a database
+on the internet, they have to be prepared for that.
+
+How this works is described in [`swarm/protocol.go`](../swarm/protocol.go). It is tested in two ways:
+
+- `make test-swarm` runs a thousand simulated swarms in which messages get lost, come twice or minutes late, machines and
+  coordinators crash, and clocks disagree. Then it runs a real one on 6 pretended machines on your computer, while it
+  kills processes and cuts connections. [`tests/swarm_mutants.py`](../tests/swarm_mutants.py) breaks 14 rules, one at a time, to see that
+  the simulation notices.
+- On two real machines, only a short try was made, in which the connection was cut once.
+  Nobody has used it with more than 6 machines yet.
+
 ## Before you trust it
 
 - The VMs are locked in like [any other](security.md). But the results come from them: look before you run a program from `files`, and
   do not print `out` to a terminal if the code was hostile. `ultravm show` replaces control codes.
 - Of what a job prints, 100 MiB are kept (`--max-output`). What `-o` copies has no size limit except for the time.
 - Variables from `-e` are stored in `swarm.json`, for `resume`. Only your user can read it, but delete it if there was a password.
-- All VMs run on this computer.
+- With `--on`, the other machines see your input and can make up results. Only use machines that you trust.
