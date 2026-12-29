@@ -47,6 +47,7 @@ var (
 		"This service is restarting. Please try again in a minute."}
 	endedByFailure = ending{"failure",
 		"This computer could not be started. Please try again later."}
+	endedByNoPlace    = ending{"full", allInUse}
 	endedByLoggingOut = ending{"logout",
 		"You have logged out, and this computer was thrown away."}
 	// Not of a session, but the answer to somebody who wants to continue one that we do not know
@@ -134,6 +135,8 @@ func explainEnd(ctx context.Context, err error) ending {
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		switch exit.ExitCode() {
+		case 123:
+			return endedByNoPlace
 		case 124:
 			return endedByTime
 		case 125:

@@ -195,11 +195,11 @@ void snapshot_save(int requesting_vcpu)
 	save_clocks(header);
 	save_devices(header);
 	header->vcpu_count = vm.vcpu_count;
-	header->ram_size = guest_memory.size;
+	header->start.ram_size = guest_memory.size;
 	uint64_t used = save_ram(header);
 	snapshot_write(snapshot.vcpus, vm.vcpu_count * sizeof(*snapshot.vcpus), sizeof(*header));
 	// The magic number goes last, so that a partial file is not taken for a snapshot
-	const size_t magic_size = sizeof(header->magic);
+	const size_t magic_size = sizeof(header->start.magic);
 	snapshot_write((uint8_t *)header + magic_size, sizeof(*header) - magic_size, magic_size);
 	snapshot_mark_valid();
 	fprintf(stderr, "fastvm: snapshot saved, %lu MiB of %lu MiB RAM in use, %.0f ms\n",

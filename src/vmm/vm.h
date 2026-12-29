@@ -17,6 +17,7 @@ struct vcpu {
 struct vm {
 	int kvm_fd;
 	int fd;
+	int place_fd; // never used, only kept open; -1 if there is none
 	int vcpu_count;
 	size_t run_size;
 	struct vcpu vcpus[MAX_VCPUS];

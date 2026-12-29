@@ -93,7 +93,7 @@ $(BUILD)/fastvm: $(VMM_SOURCES) $(VMM_HEADERS) $(BUILD)/id Makefile
 	$(CC) $(CFLAGS) $(FVM_ID) -pthread $(VMM_SOURCES) $(LDFLAGS) -o $@
 
 $(BUILD)/fvm: $(CLI_SOURCES) $(wildcard src/cli/*.h) $(BUILD)/id Makefile
-	$(CC) $(CFLAGS) $(FVM_ID) $(CLI_SOURCES) $(LDFLAGS) -o $@
+	$(CC) $(CFLAGS) $(FVM_ID) -pthread $(CLI_SOURCES) $(LDFLAGS) -o $@
 
 $(BUILD)/fvm-web: $(WEB_SOURCES) Makefile | $(BUILD)
 	$(GO_BUILD) -o $(abspath $@) .

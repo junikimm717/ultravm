@@ -54,6 +54,7 @@ func (i installation) shellCommand(ctx context.Context, o options) *exec.Cmd {
 		"-n", "10", i.fvm(), "run",
 		"-t", strconv.Itoa(int(o.limits.duration.Seconds())),
 		"-q", strconv.Itoa(o.diskMiB),
+		"-W", "1", // for a place, if "fvm limits" are set: visitors do not want to wait
 		"-n", o.network,
 		"-e", "TERM=xterm-256color",
 		"-w", "/root", o.image, "--", agentInVM, "multiplex", "bash", "-l",

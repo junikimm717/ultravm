@@ -96,7 +96,7 @@ Some things to know:
 ## Known limits
 
 - **KVM bugs and leaks through the processor's caches** are not covered by any of these layers.
-- **Exit statuses are claims by the guest.** A command can itself end with 124 or 125, or with 0 after a failure.
+- **Exit statuses are claims by the guest.** A command can itself end with 123, 124 or 125, or with 0 after a failure.
 - **No limit on CPU time, network traffic or the number of VMs.** Use the host's tools, such as cgroups, if you need one.
 - **Output is passed on unchanged.** Do not send untrusted output straight to a terminal: it can contain control codes.
 - **Data the guest can see can leave** if it has any network access.

@@ -16,6 +16,8 @@
 	"                   user,lan   the local network and this machine as well\n" \
 	"  -q MIB         how much the VM may write to its disk (default: 4096). What it writes\n" \
 	"                 is kept in memory. Beyond the limit, writes fail\n" \
+	"  -W SECONDS     wait at most this long if the limits for all VMs are reached (see:\n" \
+	"                 fvm limits). The exit status is then 123. Default: any time\n" \
 	"  -v             show the VM's console and the hypervisor's messages on stderr\n"
 
 #define IMAGE_ARGUMENT \
@@ -39,11 +41,13 @@ const char help_overview[] =
 	"\n"
 	"Other:\n"
 	"  fvm image ...                     build, import, export, list and remove images\n"
+	"  fvm limits [vms=N] [memory=MIB]   how many VMs may run at once; more have to wait\n"
 	"  fvm version\n"
 	"\n"
 	"For the options of a command: fvm COMMAND --help\n"
 	"\n"
 	"Exit status: that of the command in the VM, or\n"
+	"  123  the VM had to wait for others for longer than -W allows\n"
 	"  124  the command ran into the time limit\n"
 	"  125  fvm failed, or the VM ended before the command did\n"
 	"  126  the command cannot be run\n"
@@ -102,6 +106,20 @@ const char help_ls[] =
 	"\n"
 	"Lists the VMs that were started with 'fvm start', and whether they are still running.\n"
 	"To forget one that is dead: fvm stop NAME\n";
+
+const char help_limits[] =
+	"usage: fvm limits [vms=N] [memory=MIB]\n"
+	"\n"
+	"Limits what all your VMs take together. If a new one does not fit, 'fvm run' and\n"
+	"'fvm start' wait in line until others have ended. Without arguments, shows the limits\n"
+	"and how much of them is taken.\n"
+	"\n"
+	"  vms=N          how many VMs may run at once\n"
+	"  memory=MIB     how much memory they may use at most, if each one uses all that it can:\n"
+	"                 the memory of its image, and the disk writes that -q allows\n"
+	"\n"
+	"'none' instead of a number removes a limit. VMs that were started while there was none\n"
+	"are not counted.\n";
 
 const char help_version[] =
 	"usage: fvm version\n"

@@ -76,6 +76,8 @@ class Tester:
         self.disk = self.images / f"{IMAGE}.ext4"
         # Names of running VMs live here: ours must not clash with the user's.
         os.environ["XDG_RUNTIME_DIR"] = str(self.scratch)
+        # The user's limits must not hold up the tests, nor the other way round.
+        os.environ["XDG_CONFIG_HOME"] = str(self.scratch / "config")
 
     def lock_images(self):
         """Wait for other test runs with the same images. Keep the returned file open."""

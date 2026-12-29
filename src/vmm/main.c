@@ -107,6 +107,7 @@ static void start_threads(void)
 static void apply_settings(const struct options *options)
 {
 	verbose = options->verbose;
+	vm.place_fd = options->place_fd;
 	vm.vcpu_count = options->vcpu_count;
 	training.duration_ms = options->training_ms;
 	disk_write_budget.bytes_left = (uint64_t)options->disk_write_budget_mib << 20;
@@ -135,7 +136,7 @@ int main(int argc, char **argv)
 	else
 		add_other_devices(&options);
 	vm_create_interrupt_controller();
-	guest_memory_create(is_clone ? snapshot.header->ram_size : options.memory_mib << 20);
+	guest_memory_create(is_clone ? snapshot.header->start.ram_size : options.memory_mib << 20);
 	vm_read_host_cpuid();
 	if (is_clone)
 		restore_snapshot();

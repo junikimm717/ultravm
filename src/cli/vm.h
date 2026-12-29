@@ -7,7 +7,8 @@
 
 struct vm_options {
 	const char *network;      // for fastvm -n; NULL: none
-	const char *write_budget; // for fastvm -q; NULL: its default
+	const char *write_budget; // for fastvm -q, in MiB
+	double patience;          // seconds to wait if the limits are reached; 0: any time
 	bool show_console;        // on our stderr
 };
 
@@ -15,6 +16,8 @@ struct vm {
 	pid_t pid;
 	int messages; // a pipe with what fastvm has to say, unless it shares our stderr
 };
+
+// Both of the following wait until the limits allow another VM.
 
 // Starts a VM for one client, which ends when that disconnects. Sets *channel to the connection.
 struct vm start_private_vm(const char *snapshot, const struct vm_options *options, int *channel);

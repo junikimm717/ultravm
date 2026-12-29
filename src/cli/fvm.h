@@ -11,6 +11,7 @@
 #endif
 
 // Any other exit status of fvm is that of the command in the VM.
+#define EXIT_NO_PLACE 123
 #define EXIT_TIME_LIMIT 124
 #define EXIT_FVM_FAILED 125
 

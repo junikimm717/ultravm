@@ -10,7 +10,6 @@
 #include <string.h>
 #include <unistd.h>
 
-#define MAGIC "fastvm snap 5\n"
 #define LAYOUT (sizeof(struct snapshot_header) * 1000003 + sizeof(struct saved_vcpu))
 #define MIN_RAM_SIZE (64ul << 20)
 
@@ -23,8 +22,8 @@ struct snapshot snapshot = {.fd = -1};
 void snapshot_allocate_header(void)
 {
 	snapshot.header = allocate_zeroed(sizeof(*snapshot.header));
-	snapshot.header->layout = LAYOUT;
-	strncpy(snapshot.header->build, FVM_ID, sizeof(snapshot.header->build) - 1);
+	snapshot.header->start.layout = LAYOUT;
+	strncpy(snapshot.header->start.build, FVM_ID, sizeof(snapshot.header->start.build) - 1);
 }
 
 void snapshot_allocate_vcpus(void)
@@ -52,7 +51,7 @@ void snapshot_write(const void *data, size_t size, uint64_t offset)
 
 void snapshot_mark_valid(void)
 {
-	snapshot_write(MAGIC, sizeof(MAGIC), 0);
+	snapshot_write(SNAPSHOT_MAGIC, sizeof(SNAPSHOT_MAGIC), 0);
 }
 
 uint64_t ram_chunk_count(void)
@@ -67,11 +66,11 @@ bool snapshot_has_chunk(uint64_t chunk)
 
 static bool header_fits_this_build(const struct snapshot_header *header)
 {
-	return !strncmp(header->build, FVM_ID, sizeof(header->build) - 1) &&
-	       header->layout == LAYOUT && header->vcpu_count >= 1 &&
+	return !strncmp(header->start.build, FVM_ID, sizeof(header->start.build) - 1) &&
+	       header->start.layout == LAYOUT && header->vcpu_count >= 1 &&
 	       header->vcpu_count <= MAX_VCPUS && header->devices.count >= 0 &&
-	       header->devices.count <= MAX_DEVICES && header->ram_size >= MIN_RAM_SIZE &&
-	       header->ram_size <= MAX_CHUNKS * HUGE_PAGE_SIZE;
+	       header->devices.count <= MAX_DEVICES && header->start.ram_size >= MIN_RAM_SIZE &&
+	       header->start.ram_size <= MAX_CHUNKS * HUGE_PAGE_SIZE;
 }
 
 static bool read_exactly(void *target, size_t size, uint64_t offset)
@@ -86,7 +85,8 @@ void snapshot_open(const char *path, bool writable)
 	if (snapshot.fd < 0)
 		die_errno("snapshot %s", path);
 	const size_t fixed_size = offsetof(struct snapshot_header, page_runs);
-	if (!read_exactly(header, fixed_size, 0) || memcmp(header->magic, MAGIC, sizeof(MAGIC)))
+	if (!read_exactly(header, fixed_size, 0) ||
+	    memcmp(header->start.magic, SNAPSHOT_MAGIC, sizeof(SNAPSHOT_MAGIC)))
 		die("%s is not a complete snapshot of this version", path);
 	if (!header_fits_this_build(header))
 		die("%s was written by a different build of fastvm, take the snapshot again", path);

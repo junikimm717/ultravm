@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // fvm: runs commands in virtual machines that start from a snapshot. This is its command line.
 #define _GNU_SOURCE
+#include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
 #include <math.h>
@@ -15,11 +16,15 @@
 #include "guest_channel.h"
 #include "help.h"
 #include "image.h"
+#include "limits.h"
+#include "places.h"
 #include "vm.h"
 
 #define DEFAULT_UPLOAD_DIRECTORY "/work"
-#define START_TIME_LIMIT 10   // seconds until a new VM has to respond
-#define LAST_MESSAGE_WAIT 300 // milliseconds for a VM that failed to say why
+#define DEFAULT_WRITE_BUDGET "4096" // MiB
+#define MAX_WRITE_BUDGET (1l << 40) // MiB
+#define START_TIME_LIMIT 10         // seconds until a new VM has to respond
+#define LAST_MESSAGE_WAIT 300       // milliseconds for a VM that failed to say why
 
 struct options {
 	struct vm_options vm;
@@ -66,10 +71,11 @@ static int run(struct options *options, char **arguments)
 {
 	options->command.arguments = command_after_name(arguments);
 	const char *snapshot = find_snapshot(arguments[0]);
-	// Counts for the upload and the command together, but not for preparing the image.
-	options->command.deadline = deadline_after(options->time_limit);
 	int channel, status = 0;
 	struct vm vm = start_private_vm(snapshot, &options->vm, &channel);
+	// Counts for the upload and the command together, but not for preparing the image or
+	// waiting for other VMs to end.
+	options->command.deadline = deadline_after(options->time_limit);
 
 	if (options->upload) {
 		if (!options->command.directory)
@@ -152,6 +158,15 @@ static int list(struct options *options, char **arguments)
 	return 0;
 }
 
+static int limits(struct options *options, char **arguments)
+{
+	(void)options;
+	if (*arguments)
+		change_limits(arguments);
+	show_places();
+	return 0;
+}
+
 static int version(struct options *options, char **arguments)
 {
 	(void)options;
@@ -161,10 +176,15 @@ static int version(struct options *options, char **arguments)
 }
 
 static const struct subcommand subcommands[] = {
-    {"run", 2, -1, run, help_run},    {"start", 2, 2, start, help_start},
-    {"exec", 2, -1, exec, help_exec}, {"push", 3, 3, push, help_push},
-    {"pull", 3, 3, pull, help_pull},  {"stop", 1, 1, stop, help_stop},
-    {"ls", 0, 0, list, help_ls},      {"version", 0, 0, version, help_version},
+    {"run", 2, -1, run, help_run},
+    {"start", 2, 2, start, help_start},
+    {"exec", 2, -1, exec, help_exec},
+    {"push", 3, 3, push, help_push},
+    {"pull", 3, 3, pull, help_pull},
+    {"stop", 1, 1, stop, help_stop},
+    {"ls", 0, 0, list, help_ls},
+    {"limits", 0, 2, limits, help_limits},
+    {"version", 0, 0, version, help_version},
 };
 
 static const struct subcommand *find_subcommand(const char *name)
@@ -176,13 +196,23 @@ static const struct subcommand *find_subcommand(const char *name)
 	die("there is no command '%s' (to see all: fvm --help)", name);
 }
 
-static double parse_time_limit(const char *text)
+static double parse_seconds(char option, const char *text)
 {
 	char *end;
 	double seconds = strtod(text, &end);
 	if (end == text || *end || !isfinite(seconds) || seconds <= 0)
-		die("-t needs a number of seconds above 0, not '%s'", text);
+		die("-%c needs a number of seconds above 0, not '%s'", option, text);
 	return seconds;
+}
+
+static const char *check_write_budget(const char *text)
+{
+	char *end;
+	errno = 0;
+	long mib = strtol(text, &end, 10);
+	if (end == text || *end || errno || mib < 0 || mib > MAX_WRITE_BUDGET)
+		die("-q needs a whole number of MiB, not '%s'", text);
+	return text;
 }
 
 static void add_variable(struct options *options, char *variable)
@@ -212,13 +242,13 @@ static char **parse_options(const struct subcommand *subcommand, struct options 
 	int option;
 	optind = 2;
 	// The + stops at the first argument that is not an option: the rest is for the command.
-	while ((option = getopt_long(argc, argv, "+n:t:Tw:e:q:i:vh", long_options, NULL)) != -1) {
+	while ((option = getopt_long(argc, argv, "+n:t:Tw:e:q:i:W:vh", long_options, NULL)) != -1) {
 		switch (option) {
 		case 'n':
 			options->vm.network = optarg;
 			break;
 		case 't':
-			options->time_limit = parse_time_limit(optarg);
+			options->time_limit = parse_seconds(option, optarg);
 			break;
 		case 'T':
 			options->command.in_terminal = true;
@@ -231,10 +261,13 @@ static char **parse_options(const struct subcommand *subcommand, struct options 
 			add_variable(options, optarg);
 			break;
 		case 'q':
-			options->vm.write_budget = optarg;
+			options->vm.write_budget = check_write_budget(optarg);
 			break;
 		case 'i':
 			options->upload = optarg;
+			break;
+		case 'W':
+			options->vm.patience = parse_seconds(option, optarg);
 			break;
 		case 'v':
 			options->vm.show_console = true;
@@ -284,6 +317,7 @@ int main(int argc, char **argv)
 	    "LANG=C.UTF-8",
 	};
 	struct options options = {
+	    .vm = {.write_budget = DEFAULT_WRITE_BUDGET},
 	    .command = {.variables = variables,
 			.input = STDIN_FILENO,
 			.output = STDOUT_FILENO,

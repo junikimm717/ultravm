@@ -21,6 +21,8 @@ func defaultCapacity(availableMiB, vmMiB int) int {
 	return min(max(availableMiB*7/10/vmMiB, 1), 100)
 }
 
+const allInUse = "All computers are in use right now. Please try again in a few minutes."
+
 // guests counts the VMs that are running.
 type guests struct {
 	limits    limits
@@ -41,7 +43,7 @@ func (g *guests) admit(client string) (leave func(), refusal string) {
 		return nil, "You already have several computers open. Close one of them first."
 	}
 	if g.total >= g.limits.total {
-		return nil, "All computers are in use right now. Please try again in a few minutes."
+		return nil, allInUse
 	}
 	g.total++
 	g.perClient[client]++

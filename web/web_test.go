@@ -249,7 +249,9 @@ func TestEndings(t *testing.T) {
 	}), nil)
 	idle.waitForEnd(endedByIdling)
 
-	for status, want := range map[string]ending{"124": endedByTime, "125": endedByCrash} {
+	for status, want := range map[string]ending{
+		"123": endedByNoPlace, "124": endedByTime, "125": endedByCrash,
+	} {
 		b := visit(t, startSite(t, fakeInstallation(t), nil), nil)
 		b.press("exit " + status + "\n")
 		b.waitForEnd(want)

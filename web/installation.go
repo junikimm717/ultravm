@@ -176,7 +176,8 @@ func (i installation) runVisibly(arguments ...string) error {
 // tryImage starts a VM, so that problems show now and not when somebody visits. It also makes the
 // snapshot if that is missing. Returns how much memory the VM has, in MiB.
 func (i installation) tryImage(name string) (int, error) {
-	command := exec.Command(i.fvm(), "run", "-t", "60", name, "--", "cat", "/proc/meminfo")
+	command := exec.Command(i.fvm(), "run", "-W", "60", "-t", "60", name, "--",
+		"cat", "/proc/meminfo")
 	output, err := command.Output()
 	if err != nil {
 		return 0, fmt.Errorf("cannot start a VM: %w", explain(err))

@@ -24,6 +24,7 @@ process. `disk.ext4` is a file with an ext4 file system, without partitions. **T
 | `-q MIB` | How much may be written to such temporary disks (4096) |
 | `-n KIND` | Network, see below. None by default |
 | `-x CHANNEL` | A direct connection to a program in the VM, which opens `/dev/vport1p1`, keeps it open, and reads nothing until a client is connected. `listen:PATH` creates a Unix socket for clients, `fd:N` and `listenfd:N` use one that is already open, `none` only prepares it for a later snapshot |
+| `-l FD` | Keep this open file descriptor until the VM has ended. With a lock on it, others can tell that the VM is there. `fvm` uses it to [count VMs](many-vms.md#how-it-works) |
 | `-s FILE` | Allow the guest to save a snapshot there |
 | `-r FILE` | Start from a snapshot. Not together with `-k`, `-i`, `-a` or `-s` |
 | `-r FILE -W MS` | Record which memory the VM uses in its first MS milliseconds, to load it faster from then on. The VM has to run at least that long. [Does not always help](performance.md#starting-from-a-snapshot) |

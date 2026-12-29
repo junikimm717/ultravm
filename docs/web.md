@@ -34,6 +34,9 @@ The most useful options (`fvm-web -h` lists all):
 | `-image NAME` | Another image than `playground` |
 | `-network user` | Internet access for visitors. Off by default |
 
+If you have set [limits for all your VMs](many-vms.md#limits), those of visitors count as well. A visitor for whom there is no
+place within a second is told to try again later.
+
 ## Files
 
 Next to the terminal is a panel with the files of the VM. It opens by itself if the window is wide enough.

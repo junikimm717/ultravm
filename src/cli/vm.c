@@ -20,14 +20,19 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include "../vmm/snapshot_start.h"
 #include "fvm.h"
 #include "guest_channel.h"
 #include "image.h"
+#include "places.h"
 
 #define NAME_CHARACTERS "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-"
 #define NAME_MAX_LENGTH 40
 
-#define CHANNEL_FD 3 // where fastvm finds its end of the channel
+// Where fastvm finds its end of the channel, and its place
+#define CHANNEL_FD 3
+#define PLACE_FD 4
+#define PLACE_FD_TEXT "4"
 
 // Refuses a directory that somebody else could have prepared for us, as is possible in /tmp.
 static const char *runtime_directory(void)
@@ -104,8 +109,8 @@ static void find_hypervisor(char *path, size_t size)
 		path_next_to_fvm(path, size, "fastvm");
 }
 
-// list needs room for 12 pointers. The last one is NULL.
-static void list_arguments(char **list, const char *snapshot, char *channel_spec,
+// list needs room for 14 pointers. The last one is NULL.
+static void list_arguments(char **list, const char *snapshot, char *channel_spec, int place,
 			   const struct vm_options *options)
 {
 	const char *sandbox = getenv("FVM_SANDBOX");
@@ -114,6 +119,7 @@ static void list_arguments(char **list, const char *snapshot, char *channel_spec
 	    {"-x", channel_spec},
 	    {"-n", options->network},
 	    {"-q", options->write_budget},
+	    {"-l", place >= 0 ? PLACE_FD_TEXT : NULL},
 	    {"-S", sandbox && *sandbox ? sandbox : NULL},
 	};
 	*list++ = "fastvm";
@@ -129,7 +135,7 @@ static void list_arguments(char **list, const char *snapshot, char *channel_spec
 // Whoever captures our output waits until nobody can write to it any more. A VM that stays running
 // must therefore not have our stdout or stderr. Its messages come through a pipe instead. Once we
 // have exited nobody reads that, which fastvm ignores.
-static void redirect_files(posix_spawn_file_actions_t *files, int channel, int messages,
+static void redirect_files(posix_spawn_file_actions_t *files, int channel, int messages, int place,
 			   bool show_console)
 {
 	posix_spawn_file_actions_addopen(files, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
@@ -140,23 +146,41 @@ static void redirect_files(posix_spawn_file_actions_t *files, int channel, int m
 		posix_spawn_file_actions_adddup2(files, messages, STDERR_FILENO);
 	}
 	posix_spawn_file_actions_adddup2(files, channel, CHANNEL_FD);
+	if (place >= 0) // last, because the channel may have this number until now
+		posix_spawn_file_actions_adddup2(files, place, PLACE_FD);
+}
+
+// How much memory the VM may use at most, in MiB. What it writes to its disk is kept in memory,
+// too.
+static long most_memory(const char *snapshot, const struct vm_options *options)
+{
+	struct snapshot_start start;
+	int fd = open(snapshot, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		die("cannot open %s: %s", snapshot, strerror(errno));
+	bool is_complete = read(fd, &start, sizeof(start)) == sizeof(start) &&
+			   !memcmp(start.magic, SNAPSHOT_MAGIC, sizeof(SNAPSHOT_MAGIC));
+	close(fd);
+	if (!is_complete)
+		die("%s is not a complete snapshot of this version", snapshot);
+	return (start.ram_size >> 20) + strtol(options->write_budget, NULL, 10);
 }
 
 static struct vm start_vm(const char *snapshot, const struct vm_options *options,
-			  const char *channel_type, int channel, bool in_background)
+			  const char *channel_type, int channel, int place, bool in_background)
 {
 	char program[PATH_MAX + 16], channel_spec[32];
-	char *arguments[12];
+	char *arguments[14];
 	find_hypervisor(program, sizeof(program));
 	snprintf(channel_spec, sizeof(channel_spec), "%s:%d", channel_type, CHANNEL_FD);
-	list_arguments(arguments, snapshot, channel_spec, options);
+	list_arguments(arguments, snapshot, channel_spec, place, options);
 
 	int messages[2]; // for reading, for writing
 	if (pipe2(messages, O_CLOEXEC))
 		die("cannot make a pipe: %s", strerror(errno));
 	posix_spawn_file_actions_t files;
 	posix_spawn_file_actions_init(&files);
-	redirect_files(&files, channel, messages[1], options->show_console);
+	redirect_files(&files, channel, messages[1], place, options->show_console);
 	posix_spawnattr_t attributes;
 	posix_spawnattr_init(&attributes);
 	if (in_background)
@@ -169,34 +193,44 @@ static struct vm start_vm(const char *snapshot, const struct vm_options *options
 	posix_spawn_file_actions_destroy(&files);
 	posix_spawnattr_destroy(&attributes);
 	close(messages[1]);
+	if (place >= 0)
+		close(place);
 	return vm;
 }
 
 struct vm start_private_vm(const char *snapshot, const struct vm_options *options, int *channel)
 {
+	int place = take_place(most_memory(snapshot, options), options->patience);
 	int ends[2];
 	if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends))
 		die("cannot make a socket: %s", strerror(errno));
-	struct vm vm = start_vm(snapshot, options, "fd", ends[1], false);
+	struct vm vm = start_vm(snapshot, options, "fd", ends[1], place, false);
 	close(ends[1]);
 	*channel = ends[0];
 	return vm;
 }
 
+static void refuse_name_in_use(const char *name)
+{
+	if (connect_to_vm(name) >= 0)
+		die("a VM named %s is already running (to stop it: fvm stop %s)", name, name);
+}
+
 struct vm start_named_vm(const char *snapshot, const struct vm_options *options, const char *name)
 {
 	struct sockaddr_un address = socket_address(name);
+	refuse_name_in_use(name);
+	// Before locking the directory: otherwise nobody could stop a VM while we wait
+	int place = take_place(most_memory(snapshot, options), options->patience);
 	int lock = lock_runtime_directory();
-	int connection = connect_to_vm(name);
-	if (connection >= 0)
-		die("a VM named %s is already running (to stop it: fvm stop %s)", name, name);
+	refuse_name_in_use(name); // again, because now it stays that way
 	unlink(address.sun_path);
 
 	umask(077);
 	int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	if (bind(listener, (struct sockaddr *)&address, sizeof(address)) || listen(listener, 16))
 		die("cannot listen on %s: %s", address.sun_path, strerror(errno));
-	struct vm vm = start_vm(snapshot, options, "listenfd", listener, true);
+	struct vm vm = start_vm(snapshot, options, "listenfd", listener, place, true);
 	close(listener);
 
 	char pid_file[PATH_MAX];

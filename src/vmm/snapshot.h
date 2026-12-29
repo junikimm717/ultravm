@@ -7,6 +7,7 @@
 // open as disks. It only works with the build of fastvm that wrote it, on the same CPU model.
 #pragma once
 #include "guest_memory.h"
+#include "snapshot_start.h"
 #include "uart.h"
 #include "virtio.h"
 #include "vm.h"
@@ -56,10 +57,7 @@ struct page_run {
 };
 
 struct snapshot_header {
-	char magic[16];
-	char build[48];
-	uint64_t layout; // depends on the sizes of these structures
-	uint64_t ram_size;
+	struct snapshot_start start;
 	uint64_t tsc, tsc_khz;
 	int vcpu_count;
 	struct kvm_clock_data clock;

@@ -41,8 +41,9 @@ import a file that somebody you trust gave you:
 
 ## Everyday use
 
-**One command.** `fvm run` passes input, output and the exit status through, as if the command ran locally. Two exit
-statuses are special: 124 means the time limit was reached, 125 that the VM failed (but a command can also return these itself). Every run starts from the same state.
+**One command.** `fvm run` passes input, output and the exit status through, as if the command ran locally. Three exit
+statuses are special: 123 means that no place was free in time (only with `-W`), 124 that the time limit was reached, 125
+that the VM failed (but a command can also return these itself). Every run starts from the same state.
 
 **A VM that stays.** Files and background processes are kept until `fvm stop`. `fvm ls` lists running VMs.
 
@@ -53,6 +54,14 @@ statuses are special: 124 means the time limit was reached, 125 that the VM fail
     fvm stop job1
 
 A VM runs one `exec`, `push` or `pull` at a time. Start servers in the background (`sh -c 'server >/dev/null 2>&1 &'`).
+
+**Many VMs at once.** Start as many as you like, for example for a group of AI agents. So that they do not use up your
+computer's memory, set a limit once. It holds for all your VMs together, and further ones wait in line:
+
+    fvm limits vms=24 memory=20000                            # at most 24 VMs, which may use at most 20000 MiB
+    fvm limits                                                # shows how much of that is taken
+
+[How to choose the numbers](docs/many-vms.md).
 
 **Network.** `-n user` gives access to the internet, but not to your computer or local network. To reach a server in the VM
 from your computer, forward a port: `-n user,fwd=8080:80` makes port 80 of the VM available on `127.0.0.1:8080`.
@@ -105,6 +114,7 @@ On a laptop with a Ryzen AI 9 HX 370, 100 VMs started at once from the numpy sna
 - [How it works](docs/how-it-works.md), including what the VM lacks compared to a real computer
 - [Web terminal](docs/web.md): give others a VM in their browser
 - [Images](docs/images.md): write, build, share
+- [Many VMs at once](docs/many-vms.md): what a computer can take, and how to set limits
 - [Security](docs/security.md), [performance](docs/performance.md)
 - [Using the hypervisor directly](docs/hypervisor.md), for example to take a snapshot of your own program
 - [Building and releasing](docs/building.md)
