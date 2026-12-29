@@ -85,7 +85,7 @@ This shows a table that is always up to date. First comes what visitors experien
 
 | | Total | Parts |
 |---|---|---|
-| Typing delay | From a key press until it shows on the visitor's screen. The middle one of the last 15 keys | The network to the visitor and back, and the VM |
+| Typing delay | From a key press until it shows on the visitor's screen. The middle one of the last 15 measured keys. Only the first key after a pause of a second is measured, because output does not say which key it belongs to | The network to the visitor and back, and the VM |
 | Ready after | From opening the page until there is a prompt | When the page had arrived ("document"), when its terminal was loaded ("page"), when the server had answered ("connect"), and how long the VM took to start. The middle two happen at the same time, so these do not add up. The prompt comes with an ordinary request, often before the connection for typing is open. Keys pressed until then are kept |
 
 Then come broken connections, CPU, memory and output. The first line sums up the load times of the last 100 VMs. The totals

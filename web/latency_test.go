@@ -4,6 +4,8 @@
 package main
 
 import (
+	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -62,5 +64,22 @@ func TestStalledNetworkShowsAtOnce(t *testing.T) {
 	l.describe(&e)
 	if e.IsAway || e.Reconnects != 1 || !l.ask() {
 		t.Errorf("after a reconnection: %+v", e)
+	}
+}
+
+// Someone who types fast presses the next key before the last one shows.
+func TestTypingDelay(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal("this test needs Node.js 22 or newer, to run the code of the page")
+	}
+	for _, intervalMs := range []string{"3", "10", "80", "150", "2000"} {
+		output, err := exec.Command(node, "testdata/typist.mjs", "100", intervalMs).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %s", err, output)
+		}
+		if shown := strings.TrimSpace(string(output)); shown != "100" {
+			t.Errorf("a key every %s ms: the page shows %s ms, not 100", intervalMs, shown)
+		}
 	}
 }

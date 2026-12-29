@@ -4,6 +4,10 @@
 
 const REMEMBERED_KEYS = 15;
 
+// Output does not say which key it belongs to. So only a key after a pause is measured: by then,
+// the keys before it show. This is longer than keys take even through a slow network.
+const PAUSE_MS = 1000;
+
 export class Timing {
   #from; // when the visitor asked for this computer
   #documentMs = 0;
@@ -13,7 +17,8 @@ export class Timing {
   #pageMs = 0;
   #connectMs = 0;
   #readyMs = 0;
-  #keyAt = 0; // of a key that does not show yet
+  #typedAt = -Infinity;
+  #keyAt = 0; // of the measured key, until it shows
   #keys = [];
 
   // For the first computer of a page, the time starts with opening the page.
@@ -46,8 +51,11 @@ export class Timing {
 
   // Only for keys that programs usually show at once.
   typed(text) {
-    if (!this.#keyAt && /^[ -~]$/.test(text)) {
-      this.#keyAt = performance.now();
+    const now = performance.now();
+    const isAfterPause = now - this.#typedAt > PAUSE_MS;
+    this.#typedAt = now;
+    if (isAfterPause && !this.#keyAt && /^[ -~]$/.test(text)) {
+      this.#keyAt = now;
     }
   }
 
