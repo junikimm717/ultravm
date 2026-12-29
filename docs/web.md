@@ -62,7 +62,7 @@ limited by the size of a VM (2 processors) and a low priority. Whoever runs the 
 
 ## See how the VMs perform
 
-Visitors can open "Performance" on the page and see the figures of their own VM. To see all of them, on the server:
+Visitors see the figures of their own VM at the top of the page, and can close them with "Performance". To see all of them, on the server:
 
     fvm-web watch
 
@@ -97,7 +97,7 @@ There are only alerts while it is running.
 
 The figures come from a TCP port, `127.0.0.1:8081` by default, that sends one JSON object per line. Any program can read it,
 for example `nc 127.0.0.1 8081`. Whoever can connect can read it, so keep it internal. `-telemetry ""` turns it off. The
-server measures only while such a program is connected or a visitor has the figures open. It never stores them.
+server measures a VM only while such a program is connected or its visitor has the figures open, which they are at first. It never stores them.
 
 ## Work on it
 
