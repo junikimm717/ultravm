@@ -58,6 +58,16 @@ export class Session {
     this.#sendInput();
   }
 
+  // The address and headers for a request about this session, or null while it has not started.
+  request(path, query = {}) {
+    if (!this.#token || this.#isOver) {
+      return null;
+    }
+    const url = this.#httpUrl(path);
+    url.search = new URLSearchParams(query);
+    return { url, token: this.#token, headers: { "X-Session": this.#token } };
+  }
+
   resize(size) {
     this.#size = size;
     this.#send({ type: "resize", ...size });

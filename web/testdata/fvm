@@ -1,6 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Stands in for fvm in the tests of the web server: runs the shell right here, without a VM.
+# Stands in for fvm in the tests of the web server: runs the agent right here, without a VM, with a
+# shell that has none of the user's settings.
 set -euo pipefail
 
-exec env PS1='$ ' HOME=/nonexistent HISTFILE= bash --norc --noprofile -i
+export PS1='$ ' HISTFILE='' HOME=${FAKE_HOME:-/nonexistent}
+exec "$(dirname "$0")/../../build/fvm-agent" multiplex bash --norc --noprofile -i

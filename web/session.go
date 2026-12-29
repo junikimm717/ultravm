@@ -10,9 +10,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"log"
-	"os"
 	"os/exec"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -61,7 +59,8 @@ type session struct {
 	number   int64
 	limits   limits
 	begin    time.Time
-	terminal *os.File
+	guest    *guest
+	terminal *guestCommand
 	metrics  *vmMetrics
 	unshown  atomic.Int64 // like len(output), for the telemetry
 	stop     context.CancelCauseFunc
@@ -80,33 +79,22 @@ type session struct {
 	ended        *ending
 }
 
-func (i installation) shellCommand(ctx context.Context, o options) *exec.Cmd {
-	arguments := []string{
-		// Visitors must not slow down the server
-		"-n", "10", i.fvm(), "run", "-T",
-		"-t", strconv.Itoa(int(o.limits.duration.Seconds())),
-		"-q", strconv.Itoa(o.diskMiB),
-		"-n", o.network,
-		"-w", "/root", o.image, "--", "bash", "-l",
-	}
-	command := exec.CommandContext(ctx, "nice", arguments...)
-	command.Env = append(os.Environ(), "TERM=xterm-256color")
-	return command
-}
-
 // startSession starts a VM. The function is called as soon as that has ended.
 func (h *handler) startSession(size terminalSize, whenEnded func()) (*session, error) {
 	ctx, stop := context.WithCancelCause(h.ctx)
 	command := h.installation.shellCommand(ctx, h.options)
+	messages := &logTail{}
+	command.Stderr = messages
 	now := time.Now()
-	terminal, err := startInTerminal(command, size)
+	guest, terminal, err := startGuest(command, size)
 	if err != nil {
 		stop(nil)
 		return nil, err
 	}
 	s := &session{
-		token: rand.Text(), number: h.sessionCount.Add(1), limits: h.options.limits, begin: now,
-		terminal: terminal, stop: stop, changed: make(chan struct{}), lastInput: now, lostAt: now,
+		token: rand.Text(), number: h.sessionCount.Add(1), limits: h.options.limits,
+		begin: now, guest: guest, terminal: terminal, stop: stop, changed: make(chan struct{}),
+		lastInput: now, lostAt: now,
 	}
 	s.metrics = &vmMetrics{
 		number: s.number, pid: command.Process.Pid, started: now, unshown: &s.unshown,
@@ -120,11 +108,13 @@ func (h *handler) startSession(size terminalSize, whenEnded func()) (*session, e
 		s.readOutput(ctx, h.telemetry)
 		reason := explainEnd(ctx, command.Wait())
 		stop(nil)
-		terminal.Close()
 		whenEnded()
 		h.telemetry.remove(s.metrics, reason.reason)
 		log.Printf("#%d: ended after %s: %s", s.number,
 			time.Since(now).Round(time.Second), reason.reason)
+		if reason == endedByCrash {
+			log.Printf("#%d: fvm said: %q", s.number, messages.text)
+		}
 		s.update(func() { s.ended = &reason })
 		// Somebody who reconnects later can still learn why
 		time.AfterFunc(s.limits.grace, func() { h.sessions.Delete(s.token) })

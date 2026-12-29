@@ -13,6 +13,8 @@
     <link rel="stylesheet" href="assets/style.css">
     <!-- All at once, instead of one after the other when the first turns out to need the next -->
     <link rel="modulepreload" href="assets/connection.js">
+    <link rel="modulepreload" href="assets/files.js">
+    <link rel="modulepreload" href="assets/uploads.js">
     <link rel="modulepreload" href="assets/timing.js">
     <link rel="modulepreload" href="assets/terminal.js">
     <link rel="modulepreload" href="assets/xterm/addon-fit.mjs">
@@ -26,6 +28,9 @@
       <p id="time" title="Then this computer is switched off" hidden></p>
       <button id="toggle" type="button" aria-expanded="true" aria-controls="performance">
         Performance
+      </button>
+      <button id="filesToggle" type="button" aria-expanded="false" aria-controls="files">
+        Files
       </button>
       <button id="restart" type="button" title="Throw this computer away and get a new one">
         New computer
@@ -46,8 +51,40 @@
       <div title="100% is one processor core"><dt>CPU</dt><dd id="cpu">–</dd></div>
       <div title="What it takes on the server"><dt>Memory</dt><dd id="memory">–</dd></div>
     </dl>
+    <svg hidden>
+      <symbol id="folderIcon" viewBox="0 0 16 16">
+        <path d="M1.5 4.5v8h13v-7h-6l-2-2h-5z"/>
+      </symbol>
+      <symbol id="fileIcon" viewBox="0 0 16 16">
+        <path d="M3.5 1.5h6l3 3v10h-9zM9.5 1.5v3h3"/>
+      </symbol>
+      <symbol id="downloadIcon" viewBox="0 0 16 16">
+        <path d="M8 2v8M4.5 7L8 10.5 11.5 7M2.5 13.5h11"/>
+      </symbol>
+    </svg>
     <main>
+      <aside id="files" aria-label="Files" hidden>
+        <div class="bar">
+          <button id="up" type="button" title="To the folder above" aria-label="Up">↑</button>
+          <button id="here" type="button" title="To the folder where the terminal is">
+            Terminal's folder
+          </button>
+        </div>
+        <p id="path"></p>
+        <ul id="entries"></ul>
+        <div class="bar">
+          <button id="upload" type="button">Upload files</button>
+          <button id="downloadAll" type="button" title="As one .tar.gz archive">
+            Download folder
+          </button>
+          <input id="picker" type="file" multiple hidden>
+        </div>
+        <p class="hint">Or drag files and folders here.</p>
+        <ul id="transfers" aria-live="polite"></ul>
+      </aside>
       <div id="terminal"></div>
+      <p id="dropHint" hidden>Drop to upload</p>
+      <iframe id="download" name="download" title="Downloads" hidden></iframe>
       <section id="notice" aria-live="polite" hidden>
         <p id="reason"></p>
         <button id="again" type="button">Start a new one</button>

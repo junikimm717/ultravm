@@ -18,8 +18,8 @@ import (
 // The page may only load its own files, talk to this server, and not be shown inside of others.
 // xterm.js creates style elements, hence unsafe-inline.
 const contentPolicy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-	"connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; " +
-	"frame-ancestors 'none'"
+	"connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; " +
+	"frame-src 'self'; frame-ancestors 'none'"
 
 const maxTokenLength = 100
 
@@ -45,13 +45,17 @@ func newHandler(ctx context.Context, i installation, o options, t *telemetry) *h
 	h.mux.HandleFunc("GET /terminal", h.serveTerminal)
 	h.mux.HandleFunc("POST /session", h.serveQuickStart)
 	h.mux.HandleFunc("POST /leave", h.serveLeave)
+	h.mux.HandleFunc("GET /files/list", h.forSession(h.serveListing))
+	h.mux.HandleFunc("POST /files/download", h.forSession(h.serveDownload))
+	h.mux.HandleFunc("POST /files/upload", h.forSession(h.serveUpload))
 	return h
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", contentPolicy)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	// With "no-referrer", browsers would not say that our own form comes from us
+	w.Header().Set("Referrer-Policy", "same-origin")
 	h.mux.ServeHTTP(w, r)
 }
 

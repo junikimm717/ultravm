@@ -20,7 +20,9 @@ There has been no independent review, and everything was tested on two computers
 2. **Few devices.** The hypervisor, `fastvm`, has a console, disks, and optionally a network card and a channel to `fvm`.
    Everything the guest writes there is copied once and checked before use.
 3. **A sandbox around the hypervisor.** This is for the case that an attacker finds a bug in `fastvm` and takes it over.
-4. **The client.** `fvm` accepts output and an exit status from the guest, nothing else.
+4. **The client.** `fvm` accepts output and an exit status from the guest, nothing else. The [web terminal](web.md) runs
+   several commands in a VM at once, and checks the messages for that in the same way. What it passes on to a visitor's
+   browser, such as file names, is only shown as text.
 
 ### The sandbox
 

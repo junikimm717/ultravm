@@ -8,11 +8,10 @@
 
 #include <linux/eventpoll.h>
 
+#include "multiplexer.h"
+#include "process.h"
 #include "protocol.h"
 #include "terminal.h"
-
-#define PIPE_SIZE (1 << 20)
-#define DEFAULT_PATH "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 // The connection to the host: a virtio serial port. The hypervisor passes on one client at a time.
 static int port = -1;
@@ -31,28 +30,9 @@ static struct terminal terminal = {-1, -1}; // if it wants one
 static char strings[COMMAND_MAX_SIZE];      // what the pointers above point to
 static unsigned int strings_used;
 
-struct process {
-	int pid;
-	int exit_fd; // becomes readable when the process has ended
-	// Our ends of its pipes, -1 once closed.
-	int input, output, errors;
-};
-
 // Input that the process has not taken yet.
 static unsigned char pending[FRAME_MAX_PAYLOAD];
 static unsigned int pending_length, pending_offset;
-
-static void close_fd(int *fd)
-{
-	if (*fd >= 0)
-		close(*fd);
-	*fd = -1;
-}
-
-static int set_fd(int fd, int operation, long argument)
-{
-	return syscall(__NR_fcntl, fd, operation, argument); // nolibc has no fcntl()
-}
 
 // Returns 0 when the client is gone.
 static int send_all(const unsigned char *data, unsigned int length)
@@ -142,114 +122,6 @@ static void forget_command(void)
 	directory = 0;
 	close_fd(&terminal.ours);
 	close_fd(&terminal.theirs);
-}
-
-static const char *search_path(void)
-{
-	const char *path = DEFAULT_PATH;
-	for (unsigned int i = 0; i < variable_count; i++) {
-		if (!strncmp(variables[i], "PATH=", 5))
-			path = variables[i] + 5;
-	}
-	return path;
-}
-
-// What execvp() does in a C library. Returns only on failure, with the reason in errno.
-static void execute(void)
-{
-	const char *name = arguments[0];
-	if (strchr(name, '/')) {
-		execve(name, arguments, variables);
-		return;
-	}
-
-	unsigned int name_size = strlen(name) + 1;
-	const char *path = search_path();
-	while (*path) {
-		static char candidate[4096];
-		const char *colon = strchr(path, ':');
-		unsigned int length = colon ? (unsigned int)(colon - path) : strlen(path);
-		if (length + 1 + name_size <= sizeof(candidate)) {
-			memcpy(candidate, path, length);
-			candidate[length] = '/';
-			memcpy(candidate + length + 1, name, name_size);
-			execve(candidate, arguments, variables);
-			if (errno != ENOENT && errno != ENOTDIR)
-				return;
-		}
-		path += length;
-		if (colon)
-			path++;
-	}
-}
-
-// The new process: becomes the command, or explains why not.
-static void __attribute__((noreturn)) become_command(int input, int output, int errors)
-{
-	setsid(); // a process group of its own, so that we can kill all of it
-	if (terminal.theirs >= 0)
-		adopt_terminal(terminal.theirs);
-	dup2(input, 0);
-	dup2(output, 1);
-	dup2(errors, 2);
-	syscall(__NR_close_range, 3, ~0U, 0);
-
-	if (directory && chdir(directory)) {
-		dprintf(2, "fvm: cannot enter %s\n", directory);
-		_exit(126);
-	}
-	execute();
-	int reason = errno;
-	dprintf(2, "fvm: cannot run %s: error %d\n", arguments[0], reason);
-	_exit(reason == ENOENT ? 127 : 126);
-}
-
-static struct process start_in_terminal(void)
-{
-	int pid = fork();
-	if (pid == 0)
-		become_command(terminal.theirs, terminal.theirs, terminal.theirs);
-	// Once the command and its children have closed theirs too, we learn that nothing will
-	// follow
-	close_fd(&terminal.theirs);
-	set_fd(terminal.ours, F_SETFL, O_RDWR | O_NONBLOCK);
-	return (struct process){
-	    .pid = pid,
-	    .exit_fd = pid > 0 ? syscall(__NR_pidfd_open, pid, 0) : -1,
-	    .input = dup(terminal.ours),
-	    .output = dup(terminal.ours),
-	    .errors = -1,
-	};
-}
-
-// If this fails, pid is negative.
-static struct process start_process(void)
-{
-	if (terminal.theirs >= 0)
-		return start_in_terminal();
-	int input[2] = {-1, -1}, output[2] = {-1, -1}, errors[2] = {-1, -1};
-	int pid = -1;
-	if (!pipe(input) && !pipe(output) && !pipe(errors))
-		pid = fork();
-	if (pid == 0)
-		become_command(input[0], output[1], errors[1]);
-	close_fd(&input[0]);
-	close_fd(&output[1]);
-	close_fd(&errors[1]);
-
-	set_fd(input[1], F_SETFL, O_NONBLOCK);
-	set_fd(output[0], F_SETFL, O_NONBLOCK);
-	set_fd(errors[0], F_SETFL, O_NONBLOCK);
-	set_fd(input[1], F_SETPIPE_SZ, PIPE_SIZE);
-	set_fd(output[0], F_SETPIPE_SZ, PIPE_SIZE);
-
-	return (struct process){
-	    .pid = pid,
-	    .exit_fd = pid > 0 ? syscall(__NR_pidfd_open, pid, 0) : -1,
-	    .input = input[1],
-	    .output = output[0],
-	    .errors = errors[0],
-	};
 }
 
 // Sends the client some of what the process wrote. Returns 1 if there was something, 0 if not (yet,
@@ -349,18 +221,19 @@ static int forward_rest(struct process *process)
 	}
 }
 
-static int exit_code(int wait_status)
-{
-	int signal = wait_status & 127;
-	return signal ? 128 + signal : (wait_status >> 8) & 255;
-}
-
 // Runs the command that the client has described. Returns 0 when the client is gone.
 static int run_command(void)
 {
 	arguments[argument_count] = 0;
 	variables[variable_count] = 0;
-	struct process process = start_process();
+	struct command command = {
+	    .arguments = arguments,
+	    .variables = variables,
+	    .directory = directory,
+	    .terminal = terminal,
+	};
+	struct process process = start_process(&command);
+	close_fd(&terminal.theirs);
 	int code = 126;
 	int connected = 1;
 
@@ -494,6 +367,8 @@ static int take_snapshot(void)
 
 int main(int argc, char **argv)
 {
+	if (argc > 2 && !strcmp(argv[1], "multiplex"))
+		return multiplex(argv + 2);
 	port_changes = syscall(__NR_epoll_create1, 0);
 	if (!accept_next_client()) {
 		dprintf(2, "fvm-agent: no channel to the host; start the VM with -x\n");

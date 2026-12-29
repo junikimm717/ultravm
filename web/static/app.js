@@ -2,6 +2,7 @@
 // The page: shows the terminal, and what state its session is in.
 
 import { Session } from "./connection.js";
+import { Files } from "./files.js";
 import { Timing } from "./timing.js";
 
 const TIME_IS_SHORT = 120; // seconds
@@ -11,6 +12,8 @@ const page = Object.fromEntries(
 );
 
 const encoder = new TextEncoder();
+const files = new Files(page);
+const WIDE = 1000; // pixels: enough for the files next to the terminal
 
 let terminal = null; // while its code still loads
 let waiting = []; // output that came before that
@@ -126,6 +129,7 @@ function start() {
   session = new Session(url.href, size(), {
     output: (bytes, whenShown) => {
       const { shown } = current.output();
+      files.terminalPrinted();
       print(bytes, () => {
         shown();
         whenShown();
@@ -142,6 +146,7 @@ function start() {
     sample: showPerformance,
     ended: finish,
   });
+  files.reset(session);
   session.watch(!page.performance.hidden);
 }
 
@@ -165,11 +170,12 @@ async function loadTerminal() {
 }
 
 page.toggle.addEventListener("click", togglePerformance);
+page.filesToggle.addEventListener("click", () => files.toggle(page.files.hidden));
 page.restart.addEventListener("click", start);
 page.again.addEventListener("click", start);
 // Some programs use Ctrl-W, which closes the tab in most browsers
 window.addEventListener("beforeunload", (event) => {
-  if (session && hasTyped) {
+  if (session && (hasTyped || files.isBusy)) {
     event.preventDefault();
   }
 });
@@ -182,6 +188,7 @@ window.addEventListener("pageshow", (event) => {
 window.addEventListener("online", () => session?.check());
 document.addEventListener("visibilitychange", () => session?.check());
 
+files.toggle(window.innerWidth >= WIDE);
 start();
 loadTerminal().catch((error) => {
   console.error(error);

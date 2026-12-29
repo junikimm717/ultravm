@@ -34,6 +34,21 @@ The most useful options (`fvm-web -h` lists all):
 | `-image NAME` | Another image than `playground` |
 | `-network user` | Internet access for visitors. Off by default |
 
+## Files
+
+Next to the terminal is a panel with the files of the VM. It opens by itself if the window is wide enough.
+
+- **Import:** drag files or folders onto the page, or use "Upload files". They go into the folder that the panel shows. Large
+  files are sent in parts, and a part is sent again if the connection breaks. A file only gets its name once it is complete;
+  until then it ends in `.uploading`
+- **Export:** a click on a file downloads it. Folders come as a `.tar.gz` archive
+- **Limit:** everything has to fit into what a VM may write to its disk (`-disk`)
+
+Files go straight from the browser into the VM and back. The server does not store them. When the VM ends, they are gone, so
+visitors have to download what they want to keep. As always, files from a VM that ran untrusted code are untrusted.
+
+This works with every image that has a shell, `tar`, and the usual GNU tools (`find`, `stat`, `truncate`).
+
 ## Put it on the internet
 
 The server has no login and no encryption, and by default only listens on this computer. Put a proxy in front of it that
@@ -46,7 +61,7 @@ does both, such as Cloudflare. Then:
 - **Think twice about `-network user`.** Everything visitors do on the internet then comes from your address.
 
 What protects your computer from the visitors is described in [Security](security.md), with its limits. CPU time is only
-limited by the size of a VM (2 processors) and a low priority. Whoever runs the server can see everything visitors type.
+limited by the size of a VM (2 processors) and a low priority. Whoever runs the server can see everything visitors type, and their files.
 
 ## When something breaks
 

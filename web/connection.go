@@ -126,7 +126,7 @@ func (h *handler) serveConnection(socket *websocket.Conn, client string) {
 	}
 	defer s.detach(c)
 	if hello.Rows > 0 {
-		resize(s.terminal, hello.size()) // fails if the VM has just ended, which does not matter
+		s.terminal.resize(hello.size())
 	}
 	hasSaidAll := make(chan struct{})
 	go func() { c.sendAll(); close(hasSaidAll) }()
@@ -353,7 +353,7 @@ func (c *connection) receiveMessage(text []byte, t *telemetry) (err error) {
 	}
 	switch message.Type {
 	case "resize":
-		resize(s.terminal, message.size()) // see serveConnection()
+		s.terminal.resize(message.size())
 	case "performance":
 		t.setWatched(s.metrics, message.Wanted)
 	case "timing":
