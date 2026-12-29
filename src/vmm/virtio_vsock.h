@@ -23,6 +23,7 @@ struct vsock_connection {
 	bool client_knows_end; // that the guest sends nothing more
 	bool guest_is_done;    // sends nothing more
 	bool guest_is_gone;    // takes nothing more
+	bool guest_has_reset;  // and knows nothing of this connection any more
 	// From the client to the guest. The guest says how much it can take, and has taken.
 	uint32_t sent, guest_taken, guest_buffer_size;
 	// From the guest to the client. What is in between waits in the buffer.

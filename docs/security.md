@@ -25,10 +25,11 @@ There has been no independent review, and everything was tested on two computers
 
 1. **The virtual machine.** Guest code runs in the processor's virtualization mode and only sees the memory it was given.
    It cannot run virtual machines of its own, which keeps it away from a large and complicated part of KVM.
-2. **Few devices.** The hypervisor, `fastvm`, has a console, disks, and optionally a network card, a channel to `fvm`, and [direct connections](#direct-connections).
-   Everything the guest writes there is copied once and checked before use.
+2. **Few devices.** The hypervisor, `fastvm`, has a console, disks, and optionally a network card, a channel to `fvm`, and
+   [direct connections](#direct-connections). Everything the guest writes there is copied once and checked before use.
 3. **A sandbox around the hypervisor.** This is for the case that an attacker finds a bug in `fastvm` and takes it over.
-4. **The client.** `fvm` accepts output and an exit status from the guest, nothing else. The [web terminal](web.md) runs
+4. **The client.** `fvm` accepts from the guest what you asked for: output and an exit status, an archive (`pull`), a list of
+   ports, or the content of its disk (`save`). It checks the form of each message, and does not look inside a disk. The [web terminal](web.md) runs
    several commands in a VM at once, and checks the messages for that in the same way. What it passes on to a visitor's
    browser, such as file names, is only shown as text.
 
@@ -86,7 +87,7 @@ Some things to know:
 - Only the host opens connections. If the VM tries to, it is refused.
 - The hypervisor does not interpret what goes over them. It limits their number (64) and what waits in each (64 KiB), and ends a
   connection that breaks the rules, without touching the others.
-- The device is there in every VM, but nobody can connect to it with `fvm run`, only with `fvm start`.
+- The device is there in every VM, but only those from `fvm start` have a socket on the host where clients can connect.
 - The forwarded port is on `127.0.0.1`, for everybody who is logged in to the computer. What answers there is the VM, so treat
   it like an untrusted web site. Browsers do not separate `localhost` ports from each other as well as different sites: cookies
   of one are sent to all.
@@ -106,7 +107,7 @@ Some things to know:
 |---|---|---|
 | Hostile guest | Generated input drives all device registers, queues and memory, and hostile network data comes from the other side, while tools watch for memory errors. In one mode a second processor changes the data at the same time | `make fuzz` |
 | Would that find bugs? | 22 known bugs are planted one at a time, to see whether the fuzzer finds them | [`tests/fuzz/mutants.py`](../tests/fuzz/mutants.py) |
-| Rules for direct connections | 12 checks of what must hold although nothing crashes otherwise, such as limits and separation. 13 broken versions must be noticed | `make test-policy` |
+| Rules for direct connections | 16 checks of what must hold although nothing crashes otherwise, such as limits and separation. 17 broken versions must be noticed | `make test-policy` |
 | System call filter | The real filter is evaluated for every 32-bit call number and every device command (ioctl) | `make test-policy` |
 | Network rules | The real check runs for every IPv4 address, and for crafted packets. 7 weakened versions of the rules must be noticed | `make test-policy` |
 | Hypervisor taken over | A special build of `fastvm` tries 16 forbidden things, such as opening a file or starting a program, from two different threads. Each must end the process. With the system call filter off, the other layers have to stop a selection of them | `make test` and [`tests/sandbox/`](../tests/sandbox/) |
@@ -118,6 +119,7 @@ Some things to know:
 
 - **KVM bugs and leaks through the processor's caches** are not covered by any of these layers.
 - **Exit statuses are claims by the guest.** A command can itself end with 123, 124 or 125, or with 0 after a failure.
-- **No limit on CPU time, network traffic or the number of VMs.** Use the host's tools, such as cgroups, if you need one.
+- **No limit on CPU time or network traffic.** Use the host's tools, such as cgroups, if you need one. The number of VMs and their
+  memory are only limited if you [set limits](many-vms.md).
 - **Output is passed on unchanged.** Do not send untrusted output straight to a terminal: it can contain control codes.
 - **Data the guest can see can leave** if it has any network access.

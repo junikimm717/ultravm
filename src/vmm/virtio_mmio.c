@@ -141,8 +141,10 @@ static void set_status(struct virtio_device *device, uint32_t status)
 		else if (device->type == VIRTIO_ID_VSOCK)
 			virtio_vsock_reset();
 	}
-	if (virtio_has_thread(device) && status & VIRTIO_CONFIG_S_DRIVER_OK) {
-		if (device->type == VIRTIO_ID_NET)
+	// After a reset as well: while a thread waits for a file that we have closed, it stays open
+	bool is_ready = status & VIRTIO_CONFIG_S_DRIVER_OK;
+	if (virtio_has_thread(device) && (is_ready || !status)) {
+		if (is_ready && device->type == VIRTIO_ID_NET)
 			virtio_net_apply_offloads(device);
 		eventfd_write(device->wake_fd, 1);
 	}

@@ -14,6 +14,7 @@
 #include <string.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include "../agent/protocol.h"
@@ -22,6 +23,7 @@
 #include "vm.h"
 
 #define MAX_PORTS 16
+#define ANSWER_TIME_LIMIT 10 // seconds. It is from the agent, and has nothing to do with the server
 
 struct forwarded_port {
 	uint16_t here, there;
@@ -75,6 +77,13 @@ static bool read_exactly(int fd, void *data, size_t length)
 	return true;
 }
 
+// With a time limit for reading, or without one if it is 0. A hostile VM may never answer.
+static void limit_reading(int fd, int seconds)
+{
+	struct timeval limit = {.tv_sec = seconds};
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
+}
+
 // Returns the connection, which the VM keeps open for as long as it runs. Prints the ports if
 // wanted. The list comes from the VM, but whatever it sends are numbers, and they have to go up.
 static int request_list(const char *vm_name, bool print)
@@ -82,6 +91,7 @@ static int request_list(const char *vm_name, bool print)
 	int connection = connect_directly(vm_name);
 	if (connection < 0)
 		die("no running VM named %s (to see all: fvm ls)", vm_name);
+	limit_reading(connection, ANSWER_TIME_LIMIT);
 	uint8_t bytes[2];
 	int last = 0;
 	bool is_good = write_all(connection, (char[]){DIRECT_LIST}, 1, 0);
@@ -136,9 +146,10 @@ static void serve_client(const char *vm_name, int client, uint16_t port)
 {
 	uint8_t request[] = {DIRECT_FORWARD, port, port >> 8}, answer;
 	int connection = connect_directly(vm_name);
+	limit_reading(connection, ANSWER_TIME_LIMIT);
 	if (connection < 0 || !write_all(connection, request, sizeof(request), 0) ||
 	    !read_exactly(connection, &answer, 1)) {
-		fprintf(stderr, "fvm: the VM did not accept the connection\n");
+		fprintf(stderr, "fvm: the VM did not accept the connection. Are there too many?\n");
 		return;
 	}
 	if (answer) {
@@ -146,6 +157,7 @@ static void serve_client(const char *vm_name, int client, uint16_t port)
 			answer == ECONNREFUSED ? "nobody listens there" : strerror(answer));
 		return;
 	}
+	limit_reading(connection, 0);
 	struct direction to_vm = {client, connection}, from_vm = {connection, client};
 	pthread_t thread;
 	if (pthread_create(&thread, NULL, pass_on, &to_vm))

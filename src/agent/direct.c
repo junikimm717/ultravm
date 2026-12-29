@@ -221,8 +221,10 @@ void start_direct_service(void)
 	forget_children();
 	for (;;) {
 		int host = syscall(__NR_accept4, listener, 0, 0, 0);
-		if (host < 0)
+		if (host < 0) {
+			sleep(1); // for example because there are too many files
 			continue;
+		}
 		if (fork() == 0) {
 			close(listener);
 			serve_connection(host);

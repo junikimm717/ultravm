@@ -233,6 +233,30 @@ DIRECT_MUTANTS = [
         "return true;",
     ),
     Mutant(
+        "last words of the guest lost when it gives up",
+        "virtio_vsock.c",
+        "if (!connection->guest_is_done || !waiting_bytes(connection)) {",
+        "if (true) {",
+    ),
+    Mutant(
+        "guest not told about all ends",
+        "virtio_vsock.c",
+        "if (vsock.reset_count == VSOCK_MAX_RESETS)\n\t\t\treturn;",
+        "",
+    ),
+    Mutant(
+        "places kept by a guest that never accepts",
+        "virtio_vsock.c",
+        "if (connection->client_is_gone && !connection->is_open)",
+        "if (false)",
+    ),
+    Mutant(
+        "thread sleeps through a reset of the driver",
+        "virtio_mmio.c",
+        "(is_ready || !status)",
+        "is_ready",
+    ),
+    Mutant(
         "clients survive a reset of the driver",
         "virtio_vsock.c",
         "\t\t\tclose(vsock.connections[i].fd);",

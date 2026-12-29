@@ -207,6 +207,9 @@ static void check_combination(const struct options *options)
 	}
 	if (options->training_ms)
 		usage_error("-W needs -r");
+	// The guest would go on with connections that do not exist in the copies
+	if (options->snapshot_to_save && options->direct && strcmp(options->direct, "none"))
+		usage_error("with -s, only -V none is possible");
 	if (!options->kernel)
 		usage_error("either -k or -r is needed");
 }

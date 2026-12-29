@@ -145,6 +145,18 @@ static void receive_payload(struct vsock_connection *connection, const struct ch
 	keep_payload(connection, chain, length);
 }
 
+// The guest gives up. But if it had said before that it is done, what it sent until then is
+// complete, and a slow client must still get it: Linux does this when we take more than 8 seconds.
+static void handle_reset(struct vsock_connection *connection)
+{
+	if (!connection->guest_is_done || !waiting_bytes(connection)) {
+		end_connection(connection, false);
+		return;
+	}
+	connection->guest_is_gone = true;
+	connection->guest_has_reset = true;
+}
+
 static void handle_packet(const struct virtio_vsock_hdr *header, const struct chain *chain)
 {
 	if (header->src_cid != GUEST_ADDRESS || header->dst_cid != HOST_ADDRESS)
@@ -174,8 +186,11 @@ static void handle_packet(const struct virtio_vsock_hdr *header, const struct ch
 	case VIRTIO_VSOCK_OP_CREDIT_REQUEST:
 		connection->to_tell |= TELL_CREDIT;
 		break;
-	default: // a reset, or nonsense
-		end_connection(connection, header->op != VIRTIO_VSOCK_OP_RST);
+	case VIRTIO_VSOCK_OP_RST:
+		handle_reset(connection);
+		break;
+	default:
+		end_connection(connection, true);
 	}
 }
 
@@ -319,7 +334,7 @@ static bool next_packet(const struct chain *chain, struct virtio_vsock_hdr *head
 		int turn = (vsock.next_turn + i) % VSOCK_MAX_CONNECTIONS;
 		struct vsock_connection *connection = &vsock.connections[turn];
 		uint32_t length = 0;
-		if (connection->fd < 0)
+		if (connection->fd < 0 || connection->guest_has_reset)
 			continue;
 		if (!connection->to_tell && connection->client_has_input &&
 		    may_read_client(connection))
@@ -372,10 +387,26 @@ static void send_to_guest(struct virtio_device *device)
 // Once nothing can flow in either direction any more
 static bool is_over(const struct vsock_connection *connection)
 {
+	if (connection->client_is_gone && !connection->is_open)
+		return true; // or a guest that never accepts could use up all places
+	if (connection->guest_has_reset)
+		return !waiting_bytes(connection);
 	bool nothing_to_client = connection->guest_is_done || connection->client_is_gone;
 	bool nothing_to_guest = connection->client_is_done || connection->guest_is_gone;
 	return nothing_to_client && nothing_to_guest && !connection->to_tell &&
 	       !waiting_bytes(connection);
+}
+
+// Only as many as we can tell the guest about. The others have to wait for the next time.
+static void end_finished_connections(void)
+{
+	for (int i = 0; i < VSOCK_MAX_CONNECTIONS; i++) {
+		struct vsock_connection *connection = &vsock.connections[i];
+		if (vsock.reset_count == VSOCK_MAX_RESETS)
+			return;
+		if (connection->fd >= 0 && is_over(connection))
+			end_connection(connection, !connection->guest_has_reset);
+	}
 }
 
 void virtio_vsock_process(struct virtio_device *device)
@@ -388,12 +419,13 @@ void virtio_vsock_process(struct virtio_device *device)
 				pass_on_to_client(&vsock.connections[i]);
 		}
 		send_to_guest(device);
-		for (int i = 0; i < VSOCK_MAX_CONNECTIONS; i++) {
-			if (vsock.connections[i].fd >= 0 && is_over(&vsock.connections[i]))
-				end_connection(&vsock.connections[i], true);
-		}
-		if (vsock.reset_count)
+		end_finished_connections();
+		if (vsock.reset_count) {
+			bool may_be_more = vsock.reset_count == VSOCK_MAX_RESETS;
 			send_to_guest(device);
+			if (may_be_more && vsock.reset_count < VSOCK_MAX_RESETS)
+				eventfd_write(device->wake_fd, 1);
+		}
 	}
 	pthread_mutex_unlock(&device->lock);
 }

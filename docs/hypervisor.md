@@ -24,7 +24,7 @@ process. `disk.ext4` is a file with an ext4 file system, without partitions. **T
 | `-q MIB` | How much may be written to such temporary disks (4096) |
 | `-n KIND` | Network, see below. None by default |
 | `-x CHANNEL` | A direct connection to a program in the VM, which opens `/dev/vport1p1`, keeps it open, and reads nothing until a client is connected. `listen:PATH` creates a Unix socket for clients, `fd:N` and `listenfd:N` use one that is already open, `none` only prepares it for a later snapshot |
-| `-V SOCKET` | Direct connections to a program in the VM that listens on port 1024 of its vsock, a kind of connection between a VM and its host. Each client of the Unix socket gets one, up to 64 at a time. `listenfd:N` or `listen:PATH`; `none` when a snapshot is taken for later use with it. The VM cannot open connections |
+| `-V SOCKET` | Direct connections to a program in the VM that listens on port 1024 of its vsock, a kind of connection between a VM and its host. Each client of the Unix socket gets one, up to 64 at a time. `listenfd:N` or `listen:PATH`; Only `none` together with `-s`, for later use in the copies. The VM cannot open connections |
 | `-l FD` | Keep this open file descriptor until the VM has ended. With a lock on it, others can tell that the VM is there. `fvm` uses it to [count VMs](many-vms.md#how-it-works) |
 | `-s FILE` | Allow the guest to save a snapshot there |
 | `-r FILE` | Start from a snapshot. Not together with `-k`, `-i`, `-a` or `-s` |
@@ -87,6 +87,6 @@ what your program holds itself:
 
 ### Network in copies
 
-It is off unless you give `-n` when you start the copy, even if the original had one. All copies have the same hardware (MAC)
+It is off unless you give `-n` when you start the copy, even if the original had one. The same goes for `-x` and `-V`. All copies have the same hardware (MAC)
 address. This only matters if you connect several to one network with `tap:`. `mac=` and `mtu=` cannot be changed for a copy. A
 snapshot taken with a `tap:` needs a `tap:` again, unless it was taken with `offload=off`.

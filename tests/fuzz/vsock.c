@@ -6,6 +6,7 @@
 #include "virtio_vsock.h"
 #include "vm.h"
 
+#include <linux/virtio_mmio.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -15,9 +16,9 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-#define RAM_SIZE (4u << 20)
-#define ENTRIES 16
+#define ENTRIES 128
 #define BUFFER_SIZE 0x11000 // a header and 64 KiB
+#define RAM_SIZE (0x10000 + 2 * ENTRIES * BUFFER_SIZE)
 #define HEADER_SIZE sizeof(struct virtio_vsock_hdr)
 #define FIRST_PORT 0x10000
 
@@ -351,6 +352,69 @@ static bool places_are_limited_and_used_again(void)
 	return is_full && is_reused;
 }
 
+// Linux gives up 8 seconds after both ends are done, if a slow client keeps us from confirming it.
+static bool a_slow_client_gets_the_last_words(void)
+{
+	start();
+	int client = open_client(1000);
+	while (send(vsock.connections[0].fd, answer_data, 1000, 0) > 0)
+		;
+	guest_sends_data(FIRST_PORT, 60000);
+	guest_sends((struct virtio_vsock_hdr){.dst_port = FIRST_PORT,
+					      .op = VIRTIO_VSOCK_OP_SHUTDOWN,
+					      .flags = VIRTIO_VSOCK_SHUTDOWN_SEND |
+						       VIRTIO_VSOCK_SHUTDOWN_RCV},
+		    0);
+	guest_sends((struct virtio_vsock_hdr){.dst_port = FIRST_PORT, .op = VIRTIO_VSOCK_OP_RST},
+		    0);
+	uint32_t before = 0, after = 0;
+	ssize_t length;
+	while ((length = client_reads(client)) > 0)
+		before += length;
+	run_pass();
+	while ((length = client_reads(client)) > 0)
+		after += length;
+	run_pass();
+	return before % 1000 == 0 && after == 60000 && length == 0 && vsock.connections[0].fd < 0 &&
+	       !guest_gets(VIRTIO_VSOCK_OP_RST);
+}
+
+static bool guest_learns_of_every_end(void)
+{
+	start();
+	int clients[VSOCK_MAX_CONNECTIONS];
+	for (int i = 0; i < VSOCK_MAX_CONNECTIONS; i++)
+		clients[i] = open_client(1000);
+	for (int i = 0; i < VSOCK_MAX_CONNECTIONS; i++)
+		close(clients[i]);
+	int resets = 0;
+	for (int i = 0; i < 4 * VSOCK_MAX_CONNECTIONS; i++)
+		resets += guest_gets(VIRTIO_VSOCK_OP_RST);
+	return resets == VSOCK_MAX_CONNECTIONS;
+}
+
+static bool a_guest_that_never_accepts_keeps_no_places(void)
+{
+	start();
+	for (int i = 0; i < VSOCK_MAX_CONNECTIONS; i++)
+		close(connect_client());
+	for (int i = 0; i < VSOCK_MAX_CONNECTIONS / VSOCK_MAX_RESETS + 1; i++)
+		run_pass();
+	for (int i = 0; i < VSOCK_MAX_CONNECTIONS; i++)
+		if (vsock.connections[i].fd >= 0)
+			return false;
+	return true;
+}
+
+static bool a_driver_reset_wakes_the_thread(void)
+{
+	start();
+	eventfd_t count;
+	eventfd_read(device->wake_fd, &count);
+	virtio_write_register(device, VIRTIO_MMIO_STATUS, (uint8_t[8]){0}, 4);
+	return eventfd_read(device->wake_fd, &count) == 0;
+}
+
 static const struct {
 	const char *name;
 	bool (*run)(void);
@@ -366,6 +430,10 @@ static const struct {
     {"each direction ends on its own", each_end_is_told_separately},
     {"client leaves while the guest sends", a_client_that_left_does_not_block_the_guest},
     {"client leaves while the guest does not read", nothing_wakes_us_in_vain},
+    {"slow client, and the guest gives up", a_slow_client_gets_the_last_words},
+    {"all clients leave at once", guest_learns_of_every_end},
+    {"guest never accepts", a_guest_that_never_accepts_keeps_no_places},
+    {"driver is reset while the thread waits", a_driver_reset_wakes_the_thread},
     {"more clients than places", places_are_limited_and_used_again},
 };
 
