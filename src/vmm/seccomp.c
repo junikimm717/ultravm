@@ -6,6 +6,7 @@
 // compare that.
 #define _GNU_SOURCE
 #include "seccomp.h"
+#include "disk_growth.h"
 #include "profiler.h"
 #include "snapshot.h"
 #include "terminal.h"
@@ -130,7 +131,9 @@ static void allow_device_calls(struct syscall_filter *filter, const struct devic
 	if (summary->has_disk_file)
 		ALLOW_EACH(filter, SYS_preadv, SYS_fdatasync);
 	if (summary->has_writable_disk_file)
-		allow_if(filter, SYS_pwritev);
+		ALLOW_EACH(filter, SYS_pwritev, SYS_fallocate);
+	if (disk_growth_is_possible())
+		ALLOW_EACH(filter, SYS_fstat, SYS_newfstatat, SYS_fstatfs, SYS_ftruncate);
 	if (summary->has_channel) {
 		ALLOW_EACH(filter, SYS_readv, SYS_writev, SYS_poll);
 		if (byte_channel.listen_fd >= 0)

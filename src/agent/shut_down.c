@@ -4,6 +4,7 @@
 #include "nolibc.h"
 
 #include <dirent.h>
+#include <linux/fs.h>
 
 #define PATIENCE_MS 10000 // for programs to save their data, as long as docker gives them
 #define PAUSE_MS 20
@@ -70,6 +71,15 @@ static int for_all_processes(int signal)
 	return count;
 }
 
+// The space of deleted files is still taken on the computer until the disk is told about it.
+static void give_back_space(void)
+{
+	struct fstrim_range everything = {.len = ~0ull};
+	int root = open("/", O_RDONLY, 0);
+	ioctl(root, FITRIM, &everything);
+	close(root);
+}
+
 int shut_down(void)
 {
 	for_all_processes(SIGTERM);
@@ -77,5 +87,6 @@ int shut_down(void)
 		msleep(PAUSE_MS);
 	for_all_processes(SIGKILL);
 	syscall(__NR_sync);
+	give_back_space();
 	return 0;
 }

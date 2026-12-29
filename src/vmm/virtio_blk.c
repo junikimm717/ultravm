@@ -7,6 +7,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/falloc.h>
 #include <linux/virtio_blk.h>
 #include <pthread.h>
 #include <stddef.h>
@@ -21,6 +22,7 @@
 #define MAX_DATA_SEGMENTS 126
 #define MAX_SEGMENTS (MAX_DATA_SEGMENTS + 4) // with header and status, and a little to spare
 #define DEVICE_NAME "fastvm"
+#define MAX_DISCARD_SECTORS (1u << 21) // 1 GiB
 
 struct disk_write_budget disk_write_budget = {.bytes_left = 4ull << 30};
 
@@ -59,7 +61,7 @@ void virtio_blk_add(char *specification)
 	}
 	struct virtio_device *device = virtio_add_device(
 	    VIRTIO_ID_BLOCK, FEATURE(VIRTIO_BLK_F_FLUSH) | FEATURE(VIRTIO_BLK_F_SEG_MAX) |
-				 (read_only ? FEATURE(VIRTIO_BLK_F_RO) : 0));
+				 FEATURE(read_only ? VIRTIO_BLK_F_RO : VIRTIO_BLK_F_DISCARD));
 	if (read_only || private_copy)
 		device->fd = open(specification, O_RDONLY | O_CLOEXEC);
 	else
@@ -92,6 +94,12 @@ uint32_t virtio_blk_read_config(const struct virtio_device *device, uint32_t off
 		return device->disk.sectors >> 32;
 	case offsetof(struct virtio_blk_config, seg_max):
 		return MAX_DATA_SEGMENTS;
+	case offsetof(struct virtio_blk_config, max_discard_sectors):
+		return MAX_DISCARD_SECTORS;
+	case offsetof(struct virtio_blk_config, max_discard_seg):
+		return 1;
+	case offsetof(struct virtio_blk_config, discard_sector_alignment):
+		return PAGE_SIZE / SECTOR_SIZE;
 	}
 	return 0;
 }
@@ -142,6 +150,11 @@ static void copy_private(struct block_disk *disk, const struct iovec *data, int 
 	}
 }
 
+static bool is_in_range(const struct block_disk *disk, uint64_t sector, uint64_t length)
+{
+	return sector <= disk->sectors && length <= (disk->sectors - sector) * SECTOR_SIZE;
+}
+
 static uint8_t transfer(struct virtio_device *device, const struct iovec *data, int count,
 			uint64_t sector, bool is_write)
 {
@@ -149,8 +162,7 @@ static uint8_t transfer(struct virtio_device *device, const struct iovec *data, 
 	uint64_t length = 0;
 	for (int i = 0; i < count; i++)
 		length += data[i].iov_len;
-	bool in_range = sector <= disk->sectors && length <= (disk->sectors - sector) * SECTOR_SIZE;
-	if (!in_range || (is_write && disk->read_only))
+	if (!is_in_range(disk, sector, length) || (is_write && disk->read_only))
 		return VIRTIO_BLK_S_IOERR;
 	uint64_t offset = sector * SECTOR_SIZE;
 	if (disk->private_copy) {
@@ -169,6 +181,24 @@ static uint8_t flush(struct virtio_device *device)
 	if (device->disk.private_copy || fdatasync(device->fd) == 0)
 		return VIRTIO_BLK_S_OK;
 	return VIRTIO_BLK_S_IOERR;
+}
+
+// The guest no longer needs what is in this area, so the computer gets the space back. This is only
+// a hint, and not every file system can do it.
+static uint8_t discard(struct virtio_device *device, const struct iovec *data, int count)
+{
+	struct virtio_blk_discard_write_zeroes area;
+	const struct block_disk *disk = &device->disk;
+	if (count != 1 || data->iov_len != sizeof(area) || disk->read_only)
+		return VIRTIO_BLK_S_IOERR;
+	memcpy(&area, data->iov_base, sizeof(area));
+	uint64_t length = (uint64_t)area.num_sectors * SECTOR_SIZE;
+	if (!length || !is_in_range(disk, area.sector, length))
+		return VIRTIO_BLK_S_IOERR;
+	if (!disk->private_copy)
+		fallocate(device->fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE,
+			  area.sector * SECTOR_SIZE, length);
+	return VIRTIO_BLK_S_OK;
 }
 
 static void write_device_name(const struct iovec *buffer)
@@ -192,6 +222,8 @@ static uint8_t handle_request(struct virtio_device *device, const struct chain *
 		return transfer(device, data, data_count, header.sector, true);
 	case VIRTIO_BLK_T_FLUSH:
 		return flush(device);
+	case VIRTIO_BLK_T_DISCARD:
+		return discard(device, data, data_count);
 	case VIRTIO_BLK_T_GET_ID:
 		if (data_count > 0)
 			write_device_name(data);

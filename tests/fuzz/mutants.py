@@ -56,6 +56,12 @@ DEVICE_MUTANTS = [
         "chain.count < 2",
     ),
     Mutant(
+        "disk: length of a discard request unchecked",
+        "virtio_blk.c",
+        "count != 1 || data->iov_len != sizeof(area) ||",
+        "count != 1 ||",
+    ),
+    Mutant(
         "disk: request range unchecked on a private copy",
         "virtio_blk.c",
         "sector <= disk->sectors && length <= (disk->sectors - sector) * SECTOR_SIZE;",
@@ -142,8 +148,8 @@ DEVICE_MUTANTS = [
     Mutant(
         "direct: number of waiting resets not limited",
         "virtio_vsock.c",
-        "vsock.reset_count < VSOCK_MAX_RESETS",
-        "vsock.reset_count < 4096",
+        "\tif (vsock.reset_count < VSOCK_MAX_RESETS)\n\t\tvsock.resets[",
+        "\tif (vsock.reset_count < 4096)\n\t\tvsock.resets[",
     ),
     Mutant(
         "registers: queue number unchecked",

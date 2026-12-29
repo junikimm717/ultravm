@@ -98,8 +98,9 @@ host with the agent in the VM:
 
 - Changes to the disk are private to the VM and kept in host memory, up to a budget (`-q`, 4096 MiB). Beyond it, the guest
   gets I/O errors.
-- With `fvm start --keep`, the VM writes to its own file instead, as much as the size of its disk, and nowhere else. This is not
-  limited by `-q`. The disk may be manipulated like any other, and is only used inside VMs.
+- With `fvm start --keep`, the VM writes to its own file instead, and nowhere else. It can make that file grow until only a tenth of
+  your disk is free, or 10 GB of a big one. Set a limit with `-q`. Several such VMs do not know what the others were promised, so
+  together they can use up the rest, too. The disk may be manipulated like any other, and is only used inside VMs.
 - `pull` receives an archive that the guest made, and unpacks it with the host's `tar`, always into a new directory. The
   content can still be hostile: symbolic links that point elsewhere, build scripts, git hooks.
 - `pull` has no size limit, so a guest can fill your disk with it. `-t` limits how long it takes.
@@ -110,13 +111,14 @@ host with the agent in the VM:
 | What | How | Command |
 |---|---|---|
 | Hostile guest | Generated input drives all device registers, queues and memory, and hostile network data comes from the other side, while tools watch for memory errors. In one mode a second processor changes the data at the same time | `make fuzz` |
-| Would that find bugs? | 22 known bugs are planted one at a time, to see whether the fuzzer finds them | [`tests/fuzz/mutants.py`](../tests/fuzz/mutants.py) |
+| Would that find bugs? | 23 known bugs are planted one at a time, to see whether the fuzzer finds them | [`tests/fuzz/mutants.py`](../tests/fuzz/mutants.py) |
 | Rules for direct connections | 16 checks of what must hold although nothing crashes otherwise, such as limits and separation. 17 broken versions must be noticed | `make test-policy` |
 | System call filter | The real filter is evaluated for every 32-bit call number and every device command (ioctl) | `make test-policy` |
 | Network rules | The real check runs for every IPv4 address, and for crafted packets. 7 weakened versions of the rules must be noticed | `make test-policy` |
 | Hypervisor taken over | A special build of `fastvm` tries 16 forbidden things, such as opening a file or starting a program, from two different threads. Each must end the process. With the system call filter off, the other layers have to stop a selection of them | `make test` and [`tests/sandbox/`](../tests/sandbox/) |
 | Nothing runs before the sandbox | Threads must do nothing until `fastvm` releases them, which it does right after switching on the system call filter. The test covers the waiting, not the order in `main.c` | `make test` |
 | Clients that crash | `fvm` is killed in the middle of transfers; the next command must not be affected | `make test` |
+| Disks that are kept | VMs are ended hundreds of times at random moments while their disk grows. It has to work again each time, with everything that was synced | `make test-crash` |
 | Copies of a VM | Many are started from one snapshot; their random numbers must all differ | `make test` |
 
 ## Known limits

@@ -15,7 +15,8 @@
 	"                   user       the internet, but not this machine or its local network\n" \
 	"                   user,lan   the local network and this machine as well\n" \
 	"  -q MIB         how much the VM may write to its disk (default: 4096). What it writes\n" \
-	"                 is kept in memory. Beyond the limit, writes fail\n" \
+	"                 is kept in memory. Beyond the limit, writes fail. With --keep: how\n" \
+	"                 big the disk may become (default: as long as there is space)\n" \
 	"  -W SECONDS     wait at most this long if the limits for all VMs are reached (see:\n" \
 	"                 fvm limits). The exit status is then 123. Default: any time\n" \
 	"  -v             show the VM's console and the hypervisor's messages on stderr\n"
@@ -89,8 +90,8 @@ const char help_start[] =
 	"computer is switched off. 'fvm start NAME' starts it again. Choose the options each\n"
 	"time: they are not remembered.\n"
 	"\n"
-	"  --keep         keep the disk, until 'fvm rm NAME'. It is a file that can become as\n"
-	"                 big as the size in the image's recipe. -q is not possible then\n"
+	"  --keep         keep the disk, until 'fvm rm NAME'. It is a file that grows when the\n"
+	"                 VM needs more, and shrinks when it is stopped. To limit it: -q\n"
 	VM_OPTIONS
 	"                 (for as long as it runs: whoever captures stderr has to wait for that)\n";
 

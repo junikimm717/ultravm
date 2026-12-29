@@ -24,6 +24,7 @@ struct options {
 	int training_ms;
 	int first_host_cpu; // -1: do not pin
 	size_t disk_write_budget_mib;
+	size_t disk_growth_limit_mib;
 	enum sandbox_mode sandbox;
 	bool verbose;
 	int profile_interval_us;

@@ -10,7 +10,7 @@ For users who want to know what happens behind `fvm run`, and for contributors l
 | `fvm-image` | Builds, imports, exports and saves images. `fvm image` and `fvm save` call it | [`src/cli/`](../src/cli/) |
 | `fastvm` | The hypervisor: the program that is one virtual machine. It provides the memory, disks and network card; KVM, a part of the host's Linux, runs the processor | [`src/vmm/`](../src/vmm/) |
 | `fvm-agent` | A small program inside the VM that runs the commands `fvm` sends, and connects to the VM's ports for it | [`src/agent/`](../src/agent/) |
-| `vmlinux` | The Linux kernel inside the VM: version 7.3.11 with 8 patches and a reduced configuration | [`kernel/`](../kernel/) |
+| `vmlinux` | The Linux kernel inside the VM: version 7.3.11 with 10 patches and a reduced configuration | [`kernel/`](../kernel/) |
 | `fvm-web` | Optional: a server for [terminals in the browser](web.md). It uses `fvm` like you do | [`web/`](../web/) |
 | `passt` | A separate project. Connects a VM to the internet without needing root | |
 
@@ -48,6 +48,13 @@ Usually, all VMs of an image share its disk, and what one writes stays in memory
 gets a copy of the disk in a file, and writes there. File systems such as btrfs and XFS can make this copy at once, because both
 files share their content until one changes. On others, such as ext4, it is a real copy: this takes a moment for
 big images, and as much space again. That is only at the beginning.
+
+The disk is not limited to the size of the image's. When its file system is full, the kernel in the VM asks `fastvm` for more. That
+makes the file longer, the kernel enlarges the file system while it is in use, and the program that wanted to write goes on after a
+few milliseconds. `fastvm` decides how much there is to have: it leaves a tenth of your disk free, at most 10 GB, and
+counts what this VM has been promised but not used yet. `df` in the VM includes what the disk could still grow by. When
+the VM stops, it tells `fastvm` which parts are no longer in use, and their space is free again on your computer. The file system
+stays at its new size, but that costs nothing.
 
 The snapshot of the image fits the first start. Afterwards the disk has changed, and a snapshot that remembers an older
 state of the file system would destroy it. So `fvm` deletes the snapshot's key, the file that says what it fits, before the VM

@@ -13,6 +13,7 @@ struct vm_options {
 	bool show_console;        // on our stderr
 	const char *record_ms;    // for fastvm -W; NULL: a normal VM
 	const char *own_disk;     // the VM writes to this file; NULL: to memory
+	const char *disk_limit;   // for fastvm -g: how big that may become, in MiB
 };
 
 struct vm {

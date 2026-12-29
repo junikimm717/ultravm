@@ -17,13 +17,13 @@ while true; do sleep 0.05; done
 
 
 @contextlib.contextmanager
-def kept(test, image=IMAGE):
+def kept(test, image=IMAGE, options=()):
     """A running VM that keeps its disk. Gives its name and a function that runs commands in it.
 
     The name is one of a kind: others use the same directory for such VMs.
     """
     name = f"kept-{test.scratch.name}"
-    succeeded(test.fvm("start", "--keep", image, name))
+    succeeded(test.fvm("start", "--keep", *options, image, name))
     try:
         yield (
             name,
@@ -101,14 +101,15 @@ def check_programs_at_the_end(test):
 
 @check("fvm start --keep: a full disk can still be used")
 def check_full_disk(test):
-    with kept(test) as (name, execute):
+    limit = ["-q", 1024]  # the size that it has: without this it would grow
+    with kept(test, options=limit) as (name, execute):
         fill = "cat /dev/zero > /root/big; cat /dev/zero > /root/rest; sync; df / | tail -1"
         full = execute("sh", "-c", fill, timeout=60)
         expect(full.stdout.split()[3:5], ["0", "100%"], "free space")
         # As after an update of fvm: there is a new version to put on the disk
         succeeded(execute("sh", "-c", "head -c 9000 /fastvm/agent > /fastvm/init"))
         switch_off(test, name)
-        succeeded(test.fvm("start", name))
+        succeeded(test.fvm("start", *limit, name))
         succeeded(execute("sh", "-c", "rm /root/big /root/rest; echo x > /root/x; sync"))
 
 
@@ -125,7 +126,7 @@ def check_one_user(test):
             is_explained = "in use" in done.stderr or "is running" in done.stderr
             expect(is_explained, True, f"explanation in {done.stderr!r}")
         succeeded(execute("sh", "-c", "echo x > /root/x; sync; cat /root/x"))
-        for arguments in (["--keep", IMAGE, name], [IMAGE, name], ["-q", 9, name]):
+        for arguments in (["--keep", IMAGE, name], [IMAGE, name], [name]):
             expect(test.fvm("start", *arguments).returncode, 125, f"start {arguments}")
 
 

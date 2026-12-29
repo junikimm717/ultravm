@@ -1,0 +1,273 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fvm developers <fvm@localhost>
+Date: Tue, 29 Dec 2026 13:30:00 -0500
+Subject: [PATCH] ext4, virt: grow the disk of a fastvm VM instead of failing
+ with ENOSPC
+
+The size of a VM's disk has to be chosen before anybody knows what will be on
+it. The file behind it only takes the space that is used, but its file system
+is full at a fixed size.
+
+ext4 can grow while it is mounted, and it already has one place where it waits
+for space before it returns ENOSPC: ext4_should_retry_alloc(). If waiting for
+the journal does not help, ask the hypervisor for a larger disk there, grow the
+file system, and try again. The program that writes only notices a pause.
+
+The hypervisor decides how much is possible. statfs() reports that as free,
+because many programs check it first and would not even try to write.
+
+This only concerns a file system directly on the first disk, under the fastvm
+hypervisor.
+---
+--- a/drivers/virt/fastvm_disk.c
++++ b/drivers/virt/fastvm_disk.c
+@@ -0,0 +1,44 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Lets the disk of a VM grow, for the fastvm hypervisor.
++ *
++ * The hypervisor decides how much is possible: it knows how much space is left
++ * on the computer. It announces the new size like any virtio block device.
++ */
++#include <linux/blkdev.h>
++#include <linux/delay.h>
++#include <linux/fastvm.h>
++#include <linux/io.h>
++#include <linux/sizes.h>
++
++#define FASTVM_PORT_GROWTH	0x5e4	/* in MiB. read: possible, write: do it */
++#define FASTVM_NO_PORT		0xffffffff	/* what other hypervisors return */
++#define FASTVM_DISK		"vda"
++#define ANNOUNCEMENT_TIMEOUT_MS	2000
++
++u64 fastvm_disk_growable(struct block_device *bdev)
++{
++	u32 mib;
++
++	/* By name, so that nobody can grow it from a file system in a file. */
++	if (!bdev || bdev_is_partition(bdev) ||
++	    strcmp(bdev->bd_disk->disk_name, FASTVM_DISK))
++		return 0;
++	mib = inl(FASTVM_PORT_GROWTH);
++	return mib == FASTVM_NO_PORT ? 0 : (u64)mib * SZ_1M;
++}
++
++void fastvm_disk_grow(struct block_device *bdev, u64 bytes)
++{
++	loff_t old_size = bdev_nr_bytes(bdev);
++	int i;
++
++	if (!fastvm_disk_growable(bdev))
++		return;
++	outl(min_t(u64, bytes / SZ_1M, FASTVM_NO_PORT - 1), FASTVM_PORT_GROWTH);
++	for (i = 0; i < ANNOUNCEMENT_TIMEOUT_MS; i++) {
++		if (bdev_nr_bytes(bdev) != old_size)
++			return;
++		usleep_range(500, 1000);
++	}
++}
+--- a/drivers/virt/Kconfig
++++ b/drivers/virt/Kconfig
+@@ -30,6 +30,13 @@
+ 	  Lets root save the running VM through /sys/kernel/fastvm/snapshot, and
+ 	  makes VMs that are started from it safe to run side by side.
+ 
++config FASTVM_DISK
++	bool "Growing disks under the fastvm hypervisor"
++	depends on X86_64 && VIRTIO_BLK=y
++	help
++	  When an ext4 file system on the first disk is full, ask the hypervisor
++	  for a larger disk, and grow the file system, before giving up.
++
+ config FSL_HV_MANAGER
+ 	tristate "Freescale hypervisor management driver"
+ 	depends on FSL_SOC
+--- a/drivers/virt/Makefile
++++ b/drivers/virt/Makefile
+@@ -6,6 +6,7 @@
+ obj-$(CONFIG_FSL_HV_MANAGER)	+= fsl_hypervisor.o
+ obj-$(CONFIG_VMGENID)		+= vmgenid.o
+ obj-$(CONFIG_FASTVM_SNAPSHOT)	+= fastvm_snapshot.o
++obj-$(CONFIG_FASTVM_DISK)	+= fastvm_disk.o
+ obj-y				+= vboxguest/
+ 
+ obj-$(CONFIG_NITRO_ENCLAVES)	+= nitro_enclaves/
+--- a/fs/ext4/balloc.c
++++ b/fs/ext4/balloc.c
+@@ -689,6 +689,8 @@
+  * journal transaction might free some space and allow another attempt to
+  * succeed, this function will wait for the current or committing transaction
+  * to complete and then return TRUE.
++ *
++ * If that does not help, but the disk can grow, let it grow and return TRUE.
+  */
+ int ext4_should_retry_alloc(struct super_block *sb, int *retries)
+ {
+@@ -699,7 +701,7 @@
+ 
+ 	if (++(*retries) > 3) {
+ 		percpu_counter_inc(&sbi->s_sra_exceeded_retry_limit);
+-		return 0;
++		return ext4_grow_disk(sb);
+ 	}
+ 
+ 	/*
+@@ -713,7 +715,7 @@
+ 			flush_work(&sbi->s_discard_work);
+ 			atomic_dec(&sbi->s_retry_alloc_pending);
+ 		}
+-		return ext4_has_free_clusters(sbi, 1, 0);
++		return ext4_has_free_clusters(sbi, 1, 0) || ext4_grow_disk(sb);
+ 	}
+ 
+ 	/*
+--- a/fs/ext4/ext4.h
++++ b/fs/ext4/ext4.h
+@@ -4039,6 +4039,7 @@
+ 
+ extern int ext4_resize_begin(struct super_block *sb);
+ extern int ext4_resize_end(struct super_block *sb, bool update_backups);
++extern bool ext4_grow_disk(struct super_block *sb);
+ 
+ static inline void ext4_set_io_unwritten_flag(struct ext4_io_end *io_end)
+ {
+--- a/fs/ext4/resize.c
++++ b/fs/ext4/resize.c
+@@ -11,6 +11,8 @@
+ 
+ 
+ #include <linux/errno.h>
++#include <linux/fastvm.h>
++#include <linux/sizes.h>
+ #include <linux/slab.h>
+ #include <linux/jiffies.h>
+ 
+@@ -2190,3 +2192,69 @@
+ 		 ext4_blocks_count(es));
+ 	return err;
+ }
++
++struct ext4_growth {
++	struct work_struct work;
++	struct super_block *sb;
++	bool has_grown;
++};
++
++static void ext4_grow_disk_work(struct work_struct *work)
++{
++	struct ext4_growth *growth = container_of(work, struct ext4_growth, work);
++	struct super_block *sb = growth->sb;
++	struct ext4_sb_info *sbi = EXT4_SB(sb);
++	ext4_fsblk_t old_count = ext4_blocks_count(sbi->s_es);
++	ext4_fsblk_t new_count;
++
++	if (ext4_resize_begin(sb))
++		return;
++	/* In proportion, so that a big disk does not have to grow all the time */
++	fastvm_disk_grow(sb->s_bdev,
++			 max_t(u64, (old_count << sb->s_blocksize_bits) / 2, SZ_4G));
++	new_count = bdev_nr_bytes(sb->s_bdev) >> sb->s_blocksize_bits;
++	if (new_count > old_count) {
++		ext4_resize_fs(sb, new_count);
++		/* As for EXT4_IOC_RESIZE_FS */
++		ext4_fc_mark_ineligible(sb, EXT4_FC_REASON_RESIZE, NULL);
++		jbd2_journal_lock_updates(sbi->s_journal);
++		jbd2_journal_flush(sbi->s_journal, 0);
++		jbd2_journal_unlock_updates(sbi->s_journal);
++		growth->has_grown = ext4_blocks_count(sbi->s_es) > old_count;
++	}
++	ext4_resize_end(sb, growth->has_grown);
++}
++
++/*
++ * Called when the file system is full. Returns whether it is worth trying again.
++ *
++ * The caller may be an ordinary user, and has a right to more space, but not to
++ * resize file systems. So a kernel thread does it.
++ */
++bool ext4_grow_disk(struct super_block *sb)
++{
++	static DEFINE_MUTEX(growing);
++	ext4_fsblk_t old_count = ext4_blocks_count(EXT4_SB(sb)->s_es);
++	struct ext4_growth growth = { .sb = sb };
++
++	/* Resizing waits for all transactions, so it would wait for ours */
++	if (sb_rdonly(sb) || !EXT4_SB(sb)->s_journal || ext4_journal_current_handle())
++		return false;
++	/* It is already larger if the VM was killed before we could use that */
++	if (!fastvm_disk_growable(sb->s_bdev) &&
++	    bdev_nr_bytes(sb->s_bdev) >> sb->s_blocksize_bits <= old_count)
++		return false;
++
++	mutex_lock(&growing);
++	/* Many may have waited here for the first one */
++	if (ext4_blocks_count(EXT4_SB(sb)->s_es) > old_count) {
++		growth.has_grown = true;
++	} else {
++		INIT_WORK_ONSTACK(&growth.work, ext4_grow_disk_work);
++		queue_work(system_dfl_wq, &growth.work);
++		flush_work(&growth.work);
++		destroy_work_on_stack(&growth.work);
++	}
++	mutex_unlock(&growing);
++	return growth.has_grown;
++}
+--- a/fs/ext4/super.c
++++ b/fs/ext4/super.c
+@@ -45,6 +45,7 @@
+ #include <linux/part_stat.h>
+ #include <linux/kthread.h>
+ #include <linux/freezer.h>
++#include <linux/fastvm.h>
+ #include <linux/fsnotify.h>
+ #include <linux/fs_context.h>
+ #include <linux/fs_parser.h>
+@@ -7041,6 +7042,20 @@
+ 			(ext4_r_blocks_count(es) + resv_blocks);
+ 	if (buf->f_bfree < (ext4_r_blocks_count(es) + resv_blocks))
+ 		buf->f_bavail = 0;
++	if (!sb_rdonly(sb)) {
++		/*
++		 * What the disk can grow by is available, too, and programs
++		 * check this before they write. Some of it will be metadata,
++		 * and reserved for root.
++		 */
++		u64 growable = fastvm_disk_growable(sb->s_bdev) >>
++			       sb->s_blocksize_bits;
++
++		growable -= growable / 16;
++		buf->f_blocks += growable;
++		buf->f_bfree += growable;
++		buf->f_bavail += growable;
++	}
+ 	buf->f_files = le32_to_cpu(es->s_inodes_count);
+ 	buf->f_ffree = percpu_counter_sum_positive(&sbi->s_freeinodes_counter);
+ 	buf->f_namelen = EXT4_NAME_LEN;
+--- a/include/linux/fastvm.h
++++ b/include/linux/fastvm.h
+@@ -0,0 +1,25 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/* The first disk of a VM under the fastvm hypervisor can grow on request. */
++#ifndef _LINUX_FASTVM_H
++#define _LINUX_FASTVM_H
++
++#include <linux/blk_types.h>
++
++#ifdef CONFIG_FASTVM_DISK
++/* By how many bytes the disk could grow now. 0 for all other devices. */
++u64 fastvm_disk_growable(struct block_device *bdev);
++
++/* Let it grow by up to this many bytes, and wait until the new size is known. */
++void fastvm_disk_grow(struct block_device *bdev, u64 bytes);
++#else
++static inline u64 fastvm_disk_growable(struct block_device *bdev)
++{
++	return 0;
++}
++
++static inline void fastvm_disk_grow(struct block_device *bdev, u64 bytes)
++{
++}
++#endif
++
++#endif

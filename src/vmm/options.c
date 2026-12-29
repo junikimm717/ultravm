@@ -47,6 +47,8 @@ static const char usage_text[] =
     "                 lost at the end\n"
     "  -q MIB         how much may be written to all disks with cow, and to those of a\n"
     "                 snapshot, before the guest gets I/O errors (default 4096)\n"
+    "  -g MIB         let the first disk grow up to this size when the guest needs more, if the\n"
+    "                 VM writes to its file and this computer has enough space\n"
     "  -n NETWORK     network card, connected to:\n"
     "       user      the internet, through passt. The guest does not reach this host or\n"
     "                 private networks. More options:\n"
@@ -185,6 +187,9 @@ static void parse_option(struct options *options, int option, char *value)
 	case 'q':
 		options->disk_write_budget_mib = parse_number(option, value, 0, MAX_MIB);
 		break;
+	case 'g':
+		options->disk_growth_limit_mib = parse_number(option, value, 0, MAX_MIB);
+		break;
 	case 'S':
 		options->sandbox = parse_sandbox_mode(value);
 		break;
@@ -230,7 +235,7 @@ struct options parse_command_line(int argc, char **argv)
 	    .disk_write_budget_mib = 4096,
 	};
 	int option;
-	while ((option = getopt(argc, argv, "k:i:a:m:p:d:n:x:V:l:s:r:W:q:S:c:vP:")) != -1)
+	while ((option = getopt(argc, argv, "k:i:a:m:p:d:n:x:V:l:s:r:W:q:g:S:c:vP:")) != -1)
 		parse_option(&options, option, optarg);
 	if (optind < argc)
 		die("unexpected argument '%s'; fastvm -h shows the options", argv[optind]);

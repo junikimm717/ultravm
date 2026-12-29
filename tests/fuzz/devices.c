@@ -229,7 +229,7 @@ static uint64_t next_buffer_address(uint8_t choice, uint32_t length)
 
 static void write_disk_header(uint64_t address, bool any_sector)
 {
-	struct virtio_blk_outhdr header = {.type = next_u8() % 10};
+	struct virtio_blk_outhdr header = {.type = next_u8() % (VIRTIO_BLK_T_DISCARD + 2)};
 	if (any_sector) {
 		uint64_t low = next_u32();
 		header.sector = low | (uint64_t)next_u32() << 32;
@@ -310,6 +310,41 @@ static bool add_descriptor(int device, int queue, uint16_t head, int position, b
 	return true;
 }
 
+static void make_available(struct guest_queue *q, uint16_t head)
+{
+	uint8_t *available = guest_pointer(q->address + 16 * q->size, 4 + 2 * q->size);
+	if (!available)
+		return;
+	memcpy(available + 4 + 2 * (q->available_index % q->size), &head, sizeof(head));
+	q->available_index++;
+	memcpy(available + 2, &q->available_index, sizeof(q->available_index));
+}
+
+// Chance does not put these together: a good request, except for the area that it names, which can
+// also be too short, at the end of RAM.
+static void add_discard_request(void)
+{
+	struct guest_queue *q = &test_vm.queues[DISK][0];
+	const struct virtio_blk_outhdr header = {.type = VIRTIO_BLK_T_DISCARD};
+	struct virtio_blk_discard_write_zeroes area = {.sector = next_u8()};
+	uint32_t length = 1 + next_u8() % (sizeof(area) + 1);
+	uint64_t header_address = guest_address(0), area_address = guest_address(RAM_SIZE - length);
+	struct vring_desc *descriptors = guest_pointer(q->address, 3 * sizeof(*descriptors));
+	if (q->size < 3 || !descriptors)
+		return;
+	area.num_sectors = next_u8() % 2 ? next_u8() : next_u32();
+	memcpy(guest_pointer(header_address, sizeof(header)), &header, sizeof(header));
+	memcpy(guest_pointer(area_address, length), &area,
+	       length < sizeof(area) ? length : sizeof(area));
+	const struct vring_desc chain[] = {
+	    {header_address, sizeof(header), VRING_DESC_F_NEXT, 1},
+	    {area_address, length, VRING_DESC_F_NEXT, 2},
+	    {header_address + sizeof(header), 1, VRING_DESC_F_WRITE, 0},
+	};
+	memcpy(descriptors, chain, sizeof(chain));
+	make_available(q, 0);
+}
+
 // Queue a chain of up to 8 descriptors, which may be malformed
 static void add_chain(int device, int queue)
 {
@@ -321,12 +356,7 @@ static void add_chain(int device, int queue)
 	for (int i = 0; i < count; i++)
 		if (!add_descriptor(device, queue, head, i, i == count - 1))
 			break;
-	uint8_t *available = guest_pointer(q->address + 16 * q->size, 4 + 2 * q->size);
-	if (!available)
-		return;
-	memcpy(available + 4 + 2 * (q->available_index % q->size), &head, sizeof(head));
-	q->available_index++;
-	memcpy(available + 2, &q->available_index, sizeof(q->available_index));
+	make_available(q, head);
 }
 
 static void lie_about_available_chains(int device, int queue)
@@ -431,7 +461,10 @@ static void perform_operation(uint8_t operation)
 		break;
 	case 4:
 	case 5:
-		add_chain(device, queue);
+		if (device == DISK && (operation & 0x60) == 0x60)
+			add_discard_request();
+		else
+			add_chain(device, queue);
 		break;
 	case 6:
 		negotiate_features(device);

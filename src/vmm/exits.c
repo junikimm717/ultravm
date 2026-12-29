@@ -2,6 +2,7 @@
 // Handles what the guest does to devices: KVM stops the vCPU, and we carry out the access.
 #include "exits.h"
 #include "cmos.h"
+#include "disk_growth.h"
 #include "sandbox_test.h"
 #include "snapshot.h"
 #include "trace.h"
@@ -21,6 +22,7 @@
 
 // Our own ports, used by our patches to Linux
 #define TRACE_PORT 0x5e0            // write: add a line to the output of -v
+#define DISK_GROWTH_PORT 0x5e4      // in MiB. read: how much is possible, write: grow by that
 #define SNAPSHOT_CONTROL_PORT 0x5e8 // read: is saving possible? write: save now
 #define SNAPSHOT_RESUME_PORT 0x5ec  // read: what a clone needs to become itself
 #define SNAPSHOT_MAGIC_VALUE 0x4d565346
@@ -63,6 +65,10 @@ static void write_port(uint16_t port, const uint8_t *data, uint8_t size)
 		if (size == sizeof(value) && can_save_snapshot())
 			snapshot.requested = true;
 		break;
+	case DISK_GROWTH_PORT:
+		if (size == sizeof(value))
+			disk_grow(value);
+		break;
 	}
 }
 
@@ -77,6 +83,9 @@ static void read_port(uint16_t port, uint8_t *data, uint8_t size)
 		*data = SYSTEM_CONTROL_TIMER_DONE;
 	} else if (port == SNAPSHOT_CONTROL_PORT && size == sizeof(uint32_t)) {
 		uint32_t value = can_save_snapshot() ? SNAPSHOT_MAGIC_VALUE : 0;
+		memcpy(data, &value, sizeof(value));
+	} else if (port == DISK_GROWTH_PORT && size == sizeof(uint32_t)) {
+		uint32_t value = disk_growth_available();
 		memcpy(data, &value, sizeof(value));
 	} else if (port == SNAPSHOT_RESUME_PORT && size == sizeof(uint32_t)) {
 		uint32_t value = snapshot_next_resume_word();

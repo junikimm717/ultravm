@@ -4,6 +4,7 @@
 //
 // There is no firmware, no PCI and no ACPI. For x86-64 hosts and guests only.
 #include "cmos.h"
+#include "disk_growth.h"
 #include "guest_memory.h"
 #include "kernel_loader.h"
 #include "network_backend.h"
@@ -115,6 +116,7 @@ static void apply_settings(const struct options *options)
 	vm.vcpu_count = options->vcpu_count;
 	training.duration_ms = options->training_ms;
 	disk_write_budget.bytes_left = (uint64_t)options->disk_write_budget_mib << 20;
+	disk_growth_limit = (uint64_t)options->disk_growth_limit_mib << 20;
 }
 
 int main(int argc, char **argv)

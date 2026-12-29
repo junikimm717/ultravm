@@ -4,6 +4,7 @@
 //
 // usage: filter [CONFIGURATIONS]     digits from the table below (default 0, the one that allows
 // most)
+#include "disk_growth.h"
 #include "seccomp.h"
 #include "snapshot.h"
 #include "terminal.h"
@@ -34,12 +35,14 @@ static const struct configuration {
 	const char *name;
 	bool has_terminal;
 	bool can_save_snapshot;
+	bool can_grow;
 	int device_count;
 	struct virtio_device devices[2];
 } configurations[] = {
     {
-	.name = "disk rw + passt + terminal",
+	.name = "disk that can grow + passt + terminal",
 	.has_terminal = true,
+	.can_grow = true,
 	.device_count = 2,
 	.devices = {{.type = VIRTIO_ID_BLOCK}, {.type = VIRTIO_ID_NET, .network.is_stream = true}},
     },
@@ -158,6 +161,7 @@ static void apply_configuration(const struct configuration *configuration)
 {
 	terminal.is_raw = configuration->has_terminal;
 	snapshot.fd = configuration->can_save_snapshot ? 5 : -1;
+	disk_growth_limit = configuration->can_grow ? 1 << 30 : 0;
 	devices.count = configuration->device_count;
 	memcpy(devices.list, configuration->devices, sizeof(configuration->devices));
 	build_syscall_filter(&filter);

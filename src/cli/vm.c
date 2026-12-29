@@ -134,7 +134,7 @@ struct vm_files {
 	int place;
 };
 
-// list needs room for 20 pointers. The last one is NULL.
+// list needs room for 22 pointers. The last one is NULL.
 static void list_arguments(char **list, const char *snapshot, const struct vm_files *vm_files,
 			   const struct vm_options *options)
 {
@@ -147,6 +147,7 @@ static void list_arguments(char **list, const char *snapshot, const struct vm_fi
 	    {"-d", options->own_disk ? own_disk : NULL},
 	    {"-x", vm_files->channel >= 0 ? "fd:3" : NULL},
 	    {"-V", vm_files->direct >= 0 ? "listenfd:5" : NULL},
+	    {"-g", options->disk_limit},
 	    {"-n", options->network},
 	    {"-q", options->write_budget},
 	    {"-W", options->record_ms},
@@ -206,7 +207,7 @@ static struct vm start_vm(const char *snapshot, const struct vm_options *options
 			  const struct vm_files *vm_files, bool in_background)
 {
 	char program[PATH_MAX + 16];
-	char *arguments[20];
+	char *arguments[22];
 	find_hypervisor(program, sizeof(program));
 	list_arguments(arguments, snapshot, vm_files, options);
 

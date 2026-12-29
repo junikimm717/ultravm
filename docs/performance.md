@@ -47,7 +47,7 @@ Most of it went into work that a VM does not need, or that was done in a slow wa
 | ~56 ms (laptop) | Setting up guest memory in pieces of 4 KB | Ask for huge pages; the host must allow them |
 
 Two smaller patches avoid needless work: number 4 stops a text search from measuring the whole text before it starts, and
-number 6 skips a debugging aid that fills freed memory with a pattern. Patch 8 is for snapshots. All are in [`kernel/patches/`](../kernel/patches/).
+number 6 skips a debugging aid that fills freed memory with a pattern. Patch 8 is for snapshots, 9 and 10 are for [disks that grow](how-it-works.md#vms-that-keep-their-disk). All are in [`kernel/patches/`](../kernel/patches/).
 
 ## Starting from a snapshot
 

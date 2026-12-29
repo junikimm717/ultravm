@@ -64,6 +64,9 @@ format: $(LINT_TOOLS)/.installed ## format all source files
 test: all test-programs ## run the tests in real VMs. Needs /dev/kvm and passt
 	tests/run.sh
 
+test-crash: all ## end VMs at random moments while their disk grows. After "make test"
+	tests/crash.py
+
 test-web: all ## test the web server, also with real VMs. Needs Go and /dev/kvm
 	cd web && go test -race -count=1 . -args -real
 
@@ -169,7 +172,7 @@ $(LINT_TOOLS)/.installed: scripts/lint-requirements.txt | $(BUILD)
 $(BUILD) $(TESTS):
 	mkdir -p $@
 
-.PHONY: all kernel web web-dev test-web \
+.PHONY: all kernel web web-dev test-web test-crash \
 	lint format test fuzz test-policy test-programs release release-check install \
 	clean help FORCE
 .DELETE_ON_ERROR:

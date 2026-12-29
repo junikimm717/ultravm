@@ -22,6 +22,7 @@ process. `disk.ext4` is a file with an ext4 file system, without partitions. **T
 | `-m MIB`, `-p CPUS` | Memory (512) and number of processors (1) |
 | `-d FILE` | A disk. May be repeated. `,ro` makes it read-only; `,cow` keeps changes in memory and forgets them at the end. Without either, the file is locked, and no other VM can write to it. With `-r`: use this file instead of the one that the snapshot names, and with `,rw` also write to it. That is only safe once: afterwards the snapshot does not fit any more |
 | `-q MIB` | How much may be written to such temporary disks (4096) |
+| `-g MIB` | Let the first disk grow up to this size when its ext4 file system is full, if the VM writes to its file and the computer has space. Needs our kernel. Without `-g`, it stays as it is |
 | `-n KIND` | Network, see below. None by default |
 | `-x CHANNEL` | A direct connection to a program in the VM, which opens `/dev/vport1p1`, keeps it open, and reads nothing until a client is connected. `listen:PATH` creates a Unix socket for clients, `fd:N` and `listenfd:N` use one that is already open, `none` only prepares it for a later snapshot |
 | `-V SOCKET` | Direct connections to a program in the VM that listens on port 1024 of its vsock, a kind of connection between a VM and its host. Each client of the Unix socket gets one, up to 64 at a time. `listenfd:N` or `listen:PATH`; Only `none` together with `-s`, for later use in the copies. The VM cannot open connections |

@@ -86,6 +86,7 @@ Check your work, but do not run everything after every change. Each line include
 | ... if you changed `web/`, or `src/agent/multiplexer.*` | `make test-web` | 15 s |
 | ... if you changed how `fastvm` handles data of the guest | `make fuzz` | 1 min |
 | ... if you changed its filters or the rules for direct connections | `make test-policy` | 1 min |
+| ... if you changed how disks grow, or our patches to ext4 | `make test-crash` | 30 s |
 | ... if you changed the fuzzer, or added a device | `tests/fuzz/mutants.py devices` | 2 min |
 | Before a release | `make release-check` | minutes |
 

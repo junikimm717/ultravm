@@ -30,6 +30,7 @@
 #define DEFAULT_UPLOAD_DIRECTORY "/work"
 #define DEFAULT_WRITE_BUDGET "4096" // MiB
 #define MAX_WRITE_BUDGET (1l << 40) // MiB
+#define NO_DISK_LIMIT "16777216"    // MiB. 16 TiB is as big as a file on ext4 can be
 #define START_TIME_LIMIT 10         // seconds until a new VM has to respond
 #define RECORDED_TIME "300"         // milliseconds of a VM's start, see record_start()
 #define KEEP_OPTION 256             // --keep has no short form
@@ -150,10 +151,9 @@ static const char *choose_kept_vm(struct options *options, const char *image, co
 	int running = connect_to_vm(name);
 	if (running >= 0)
 		die("a VM named %s is already running", name);
-	if (options->has_write_budget)
-		die("-q is for VMs that keep what they write in memory. This one can fill its "
-		    "disk, whose size comes from the image");
-	options->vm.write_budget = "0";
+	options->vm.disk_limit =
+	    options->has_write_budget ? options->vm.write_budget : NO_DISK_LIMIT;
+	options->vm.write_budget = "0"; // for what is kept in memory
 	if (image)
 		create_kept_vm(image, name);
 	return prepare_kept_vm(name, &options->vm);
