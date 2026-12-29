@@ -5,22 +5,11 @@
 #include <errno.h>
 #include <limits.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "fvm.h"
+#include "home.h"
 
 #define LIMITS_FILE "limits"
-
-void limits_directory_file(char *path, size_t size, const char *name)
-{
-	const char *config_home = getenv("XDG_CONFIG_HOME");
-	const char *home = getenv("HOME");
-	if (config_home && *config_home)
-		snprintf(path, size, "%s/fvm/%s", config_home, name);
-	else
-		snprintf(path, size, "%s/.config/fvm/%s", home ? home : "", name);
-}
 
 static bool parse_amount(const char *text, long *amount)
 {
@@ -48,7 +37,7 @@ bool load_limits(struct limits *limits)
 {
 	char path[PATH_MAX], line[100];
 	*limits = (struct limits){0};
-	limits_directory_file(path, sizeof(path), LIMITS_FILE);
+	settings_file(path, sizeof(path), LIMITS_FILE);
 	FILE *file = fopen(path, "re");
 	if (!file && (errno == ENOENT || errno == ENOTDIR))
 		return false;
@@ -64,25 +53,13 @@ bool load_limits(struct limits *limits)
 	return limits->vms || limits->memory_mib;
 }
 
-static void make_directories(const char *file)
-{
-	char path[PATH_MAX];
-	snprintf(path, sizeof(path), "%s", file);
-	for (char *slash = strchr(path + 1, '/'); slash; slash = strchr(slash + 1, '/')) {
-		*slash = '\0';
-		if (mkdir(path, 0700) && errno != EEXIST)
-			die("cannot create %s: %s", path, strerror(errno));
-		*slash = '/';
-	}
-}
-
 // Replaces the file as a whole, because waiting VMs read it all the time.
 static void save_limits(const struct limits *limits)
 {
 	char path[PATH_MAX], new_path[PATH_MAX];
-	limits_directory_file(path, sizeof(path), LIMITS_FILE);
-	limits_directory_file(new_path, sizeof(new_path), LIMITS_FILE ".new");
-	make_directories(path);
+	settings_file(path, sizeof(path), LIMITS_FILE);
+	settings_file(new_path, sizeof(new_path), LIMITS_FILE ".new");
+	make_directories_for(path);
 	FILE *file = fopen(new_path, "we");
 	if (!file)
 		die("cannot write %s: %s", new_path, strerror(errno));

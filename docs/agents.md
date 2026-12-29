@@ -1,0 +1,74 @@
+# For AI agents
+
+You have been asked to run or build something with `fvm`, for example because the code is not trusted, or because it must not
+change the user's computer. This page is all that you need for that.
+
+## Rules
+
+- Install packages and run the project **in a VM**, not on the user's computer.
+- Run `fvm init` in the project's directory first. It keeps all images in `.fvm` there, and git ignores them. Otherwise they
+  end up in the user's home directory.
+- Do not delete images or stop VMs that you did not make. `fvm image ls` and `fvm ls` also show those of others.
+- Always give a time limit (`-t SECONDS`).
+- Do not put passwords or keys into images, nor into the directory with the recipe.
+- Allow internet access (`-n user`) only for commands that need it. The code in the VM can send away what it sees.
+
+## Run something
+
+    fvm run -t 60 -i . -w /work IMAGE -- make test
+
+This copies the current directory into a new VM, runs one command, and throws the VM away. Output and exit status are those of
+the command. Changes do not come back. To get files out, or for several steps, use a VM that stays:
+
+    fvm start IMAGE NAME
+    fvm push NAME . /work
+    fvm exec -t 600 -w /work NAME -- make
+    fvm pull NAME /work/dist ./result          # ./result must not exist yet
+    fvm stop NAME                              # always, also after a failure
+
+Choose a NAME that nobody else uses, such as the project's name with a number.
+
+## Make an image
+
+Do this if you need packages more than once: a VM starts in milliseconds with everything installed. Create a directory with two
+files, for example `vm/`, that can be committed together with the project.
+
+`vm/recipe`:
+
+    base   = debian:12        # any public container image
+    size   = 4G               # disk; only what is used takes space
+    memory = 2048             # MiB
+    cpus   = 2
+
+`vm/setup.sh`, which runs once, as root, in a VM with internet access. It stops at the first command that fails:
+
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -qq
+    apt-get install -y -qq --no-install-recommends python3-pip >/dev/null
+    pip install --break-system-packages -q -r requirements.txt
+
+It runs in a copy of `vm/`, so put files that it needs there. The copy is deleted afterwards. Then:
+
+    fvm init
+    fvm image build NAME vm
+    fvm run NAME -- python3 --version
+
+To change the image, edit the files and build again. The old one stays if the build fails.
+
+## When something goes wrong
+
+| Exit status or message | Meaning |
+|---|---|
+| 123 | No place was free within the time of `-W`. Others are using the computer, so try again later |
+| 124 | The time limit was reached |
+| 125 | `fvm` failed. The reason is on stderr |
+| Name lookups fail in the VM | It has no network. Add `-n user` to `fvm run` or `fvm start` |
+| "No space left on device" | Raise `size` in the recipe, or allow more disk writes with `-q MIB` |
+| A process is killed without a message | Probably out of memory. Raise `memory` in the recipe, and build again |
+
+## Clean up
+
+    fvm image clean                            # deletes downloads that only building needs
+    rm -r .fvm                                 # deletes all images of this project
+
+More: [images](images.md), [many VMs at once](many-vms.md), [security](security.md).

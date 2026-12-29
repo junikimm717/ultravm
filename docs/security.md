@@ -11,6 +11,9 @@ Trusted are the host's Linux with KVM, `passt`, the guest kernel file, and **sna
 files to open as disks. Images are prepared by programs on the host (`e2fsck`, `debugfs`) that have to read their file
 system. So only import images from people you trust, and pass the checksum to `fvm image import`.
 
+A repository could bring a directory `.fvm` with images along. `fvm` only uses one that `fvm init` has made on this computer: it
+contains a secret that is also in `~/.config/fvm`. It is not copied into VMs with `-i` or `push`. Keep it to yourself.
+
 There has been no independent review, and everything was tested on two computers with AMD processors, not on Intel.
 
 ## The layers

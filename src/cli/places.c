@@ -21,6 +21,7 @@
 #include <unistd.h>
 
 #include "fvm.h"
+#include "home.h"
 #include "limits.h"
 
 #define CHECK_INTERVAL 5000 // microseconds; only the first in line checks
@@ -37,7 +38,7 @@ struct usage {
 static int open_places(void)
 {
 	char path[PATH_MAX];
-	limits_directory_file(path, sizeof(path), "places");
+	settings_file(path, sizeof(path), "places");
 	// Only for reading: the VM gets this, and must not be able to use it for anything
 	int low = open(path, O_RDONLY | O_CREAT | O_CLOEXEC, 0600);
 	int fd = low < 0 ? -1 : fcntl(low, F_DUPFD_CLOEXEC, FIRST_PLACE_FD);

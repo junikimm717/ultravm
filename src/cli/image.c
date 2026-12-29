@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include "fvm.h"
+#include "home.h"
 
 #define KEY_SIZE (PATH_MAX + 256)
 
@@ -37,6 +38,7 @@ noreturn void run_image_tool(char **arguments)
 	char tool[PATH_MAX + 16];
 	path_next_to_fvm(tool, sizeof(tool), "fvm-image");
 	arguments[0] = tool;
+	setenv("FVM_HOME", fvm_home(), 1);
 	execv(tool, arguments);
 	die("cannot run %s: %s", tool, strerror(errno));
 }
@@ -96,20 +98,6 @@ static void make_snapshot(const char *name)
 		die("could not prepare the image %s (to try again: fvm image snap %s)", name, name);
 }
 
-// fvm-image looks in the same place.
-static void image_directory(char *path, size_t size)
-{
-	const char *fvm_home = getenv("FVM_HOME");
-	const char *data_home = getenv("XDG_DATA_HOME");
-	const char *home = getenv("HOME");
-	if (fvm_home && *fvm_home)
-		snprintf(path, size, "%s/images", fvm_home);
-	else if (data_home && *data_home)
-		snprintf(path, size, "%s/fvm/images", data_home);
-	else
-		snprintf(path, size, "%s/.local/share/fvm/images", home ? home : "");
-}
-
 static bool is_snapshot_file(const char *name)
 {
 	const char *extension = strrchr(name, '.');
@@ -122,14 +110,14 @@ const char *find_snapshot(const char *name_or_file)
 		return name_or_file;
 
 	static char snapshot[PATH_MAX];
-	char directory[PATH_MAX], disk[PATH_MAX], key_file[PATH_MAX];
-	image_directory(directory, sizeof(directory));
-	snprintf(snapshot, sizeof(snapshot), "%s/%s.snap", directory, name_or_file);
-	snprintf(disk, sizeof(disk), "%s/%s.ext4", directory, name_or_file);
-	snprintf(key_file, sizeof(key_file), "%s/%s.key", directory, name_or_file);
+	const char *home = fvm_home();
+	char disk[PATH_MAX], key_file[PATH_MAX];
+	snprintf(snapshot, sizeof(snapshot), "%s/images/%s.snap", home, name_or_file);
+	snprintf(disk, sizeof(disk), "%s/images/%s.ext4", home, name_or_file);
+	snprintf(key_file, sizeof(key_file), "%s/images/%s.key", home, name_or_file);
 
 	if (access(disk, F_OK))
-		die("no image named %s (to see all: fvm image ls)", name_or_file);
+		die("no image named %s in %s (to see all: fvm image ls)", name_or_file, home);
 	if (!is_up_to_date(snapshot, key_file, disk))
 		make_snapshot(name_or_file);
 	return snapshot;

@@ -4,22 +4,26 @@ For anyone who needs other tools in their VMs than the ones that come with `dev`
 
 ## Write a recipe
 
-An image is described by a directory with two or three files. [`images/dev/`](../images/dev/) is a complete example.
+An image is described by a directory with up to three files. Only `recipe` is required. [`images/dev/`](../images/dev/) is a complete example.
 
 `recipe` says what to start from and how big the VM is:
 
-    base   = docker.io/library/debian@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+    base   = debian:12  # or python:3.13, ghcr.io/..., as for docker
     size   = 4G         # disk, default 8G. Takes only the space that is used
     memory = 2048       # MiB, default 4096
     cpus   = 2          # default 4
 
 The base is a container image from any registry that allows downloads without login. It needs a shell and the
-usual basic commands, such as `mount`, `cp` and `tar`.
+usual basic commands, such as `mount`, `cp` and `tar`. Debian and Alpine are tested.
 
 `setup.sh` runs once, as root, inside a VM with internet access. If a command in it fails, the build stops:
 
     apt-get update -qq
     apt-get install -y -qq --no-install-recommends python3 python3-numpy >/dev/null
+
+It runs in a copy of the recipe's directory. So it can use other files that you put there, for example with
+`pip install -r requirements.txt`. The copy is deleted at the end. Give the recipe a directory of its own: everything in it is
+copied, and the packages that you install could read it.
 
 `warm.sh` is optional. It runs right before each snapshot. Programs that run here are already in memory in every VM, and
 start faster:
@@ -48,8 +52,16 @@ changes. [Why](how-it-works.md#images-and-snapshots). If `passt` is missing at t
     fvm image ls
     fvm image snap numbers                            # make the snapshot again
     fvm image rm numbers
+    fvm image clean                                   # delete downloads that are only needed to build again
 
 Images are stored in `~/.local/share/fvm`, or in `$FVM_HOME` if that is set.
+
+**In a project.** After `fvm init`, a directory keeps its own images, in `.fvm`. This holds for all commands that run there or
+below. Git ignores it, `fvm run -i` does not copy it, and when you delete it, everything is gone. `fvm` refuses a `.fvm` with
+images that came from somewhere else, for example with a repository, because [images have to be trusted](security.md#what-we-assume).
+
+If a build is stopped, its VM ends as well. Unfinished files are deleted, at the latest by the next command that
+changes an image.
 
 ## Keep secrets out
 
@@ -63,7 +75,8 @@ Deleted files are not exported, but do not rely on that for secrets.
 
 A recipe gives the same packages every time only if you pin them:
 
-- the base has to be given by checksum (`@sha256:...`), and every download is checked against it
+- the base has to be given by checksum, like `docker.io/library/debian@sha256:...`. Every download is checked against it. If you
+  use a tag such as `debian:12`, `fvm image build` prints the checksum that it stands for today
 - [`images/dev/setup.sh`](../images/dev/setup.sh) installs from Debian's archive as it was on a fixed date
 
 The disk itself still differs from build to build, for example in timestamps. So when others need exactly your image, send

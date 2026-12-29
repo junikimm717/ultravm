@@ -41,6 +41,8 @@ from harness import (  # noqa: E402
     wait_until_no_children,
 )
 
+import images  # noqa: E402, F401 - adds its checks
+
 GATEWAY = "10.0.2.2"  # stands for the host in a VM started with "-n user"
 
 # Commands in a fresh VM

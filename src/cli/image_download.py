@@ -2,8 +2,10 @@
 """Downloads a container image as the base of a disk, and packs it for the VM that unpacks it.
 
 The first part speaks the protocol of container registries (OCI distribution). Everything it
-downloads has to match a checksum from the recipe, or from a file that did."""
+downloads has to match a checksum from the recipe, or from a file that did. If the recipe only has a
+tag, such as debian:12, we have to trust the registry to tell us the checksum for it."""
 
+import hashlib
 import io
 import json
 import os
@@ -11,12 +13,10 @@ import re
 import shutil
 import subprocess
 import tarfile
-import tempfile
 import urllib.error
 import urllib.request
-from pathlib import Path
 
-from image_common import DOWNLOAD_TIMEOUT, DOWNLOADS, die, run, sha256_of
+from image_common import DOWNLOAD_TIMEOUT, DOWNLOADS, die, run, sha256_of, work_directory
 
 MANIFEST_TYPES = [
     "application/vnd.oci.image.index.v1+json",
@@ -71,10 +71,9 @@ def fetch(host, repository, kind, digest):
     cached = DOWNLOADS / digest.replace(":", "-")
     if cached.exists():
         return cached
-    DOWNLOADS.mkdir(mode=0o700, parents=True, exist_ok=True)
     url = f"https://{host}/v2/{repository}/{kind}/{digest}"
-    with tempfile.TemporaryDirectory(dir=DOWNLOADS) as directory:
-        partial = Path(directory) / "download"
+    with work_directory() as work:
+        partial = work / "download"
         with open_registry_url(url, repository) as response, open(partial, "wb") as file:
             shutil.copyfileobj(response, file)
         if "sha256:" + sha256_of(partial) != digest:
@@ -91,14 +90,47 @@ def find_platform_manifest(index):
     die("the base image does not exist for Linux on x86-64 (amd64)")
 
 
+def parse_reference(reference):
+    """Split the name of an image like docker does. Returns host, repository, tag and checksum."""
+    name, _, digest = reference.partition("@")
+    host, _, rest = name.partition("/")
+    if not rest or not ("." in host or ":" in host):
+        host, rest = "docker.io", name
+    repository, _, tag = rest.partition(":")
+    if host == "docker.io" and "/" not in repository:
+        repository = f"library/{repository}"
+    if (
+        not re.fullmatch(r"[a-z0-9]+([._/-]+[a-z0-9]+)*", repository)
+        or not re.fullmatch(r"[\w.-]*", tag)
+        or not re.fullmatch(r"(sha256:[0-9a-f]{64})?", digest)
+    ):
+        die(f"base must look like debian:12 or debian@sha256:..., not {reference!r}")
+    return host, repository, tag or "latest", digest
+
+
+def api_host(host):
+    return "registry-1.docker.io" if host == "docker.io" else host
+
+
+def pin(reference):
+    """The same image, named by its checksum."""
+    host, repository, tag, digest = parse_reference(reference)
+    if not digest:
+        url = f"https://{api_host(host)}/v2/{repository}/manifests/{tag}"
+        try:
+            with open_registry_url(url, repository) as response:
+                digest = "sha256:" + hashlib.sha256(response.read()).hexdigest()
+        except urllib.error.HTTPError as error:
+            if error.code not in (401, 403, 404):
+                raise
+            die(f"{host} has no public image {repository} with the tag {tag}")
+    return f"{host}/{repository}@{digest}"
+
+
 def fetch_layers(reference):
     """Download an image. Returns the archives that it consists of, the lowest layer first."""
-    match = re.fullmatch(r"([^/]+\.[^/]+)/(.+)@(sha256:[0-9a-f]{64})", reference)
-    if not match:
-        die(f"base must look like docker.io/library/debian@sha256:..., not {reference!r}")
-    host, repository, digest = match.groups()
-    if host == "docker.io":
-        host = "registry-1.docker.io"
+    host, repository, _, digest = parse_reference(reference)
+    host = api_host(host)
     manifest = json.loads(fetch(host, repository, "manifests", digest).read_bytes())
     if "manifests" in manifest:
         digest = find_platform_manifest(manifest)

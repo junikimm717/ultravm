@@ -2,19 +2,21 @@
 """Makes the disk of an image, and the snapshot of a VM that has booted from it."""
 
 import contextlib
+import ctypes
 import fcntl
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
-import tempfile
-from pathlib import Path
 
-from image_common import IMAGES, PROGRAMS, die, run, say
+from image_common import IMAGES, PROGRAMS, die, run, say, work_directory
 
 KERNEL_OPTIONS = "console=ttyS0 quiet reboot=t panic=-1"
 DISK_KERNEL_OPTIONS = KERNEL_OPTIONS + " root=/dev/vda rw init=/fastvm/init"
+PR_SET_PDEATHSIG = 1
+LIBC = ctypes.CDLL(None)
 
 
 def check_filesystem(disk):
@@ -34,6 +36,11 @@ def is_noise(line):
     return not line or re.match(r"\[ *\d+\.\d+\]", line) or "nameserver" in line
 
 
+def end_with_parent():
+    """Runs in a new process: it is killed when we end, even if we get killed ourselves."""
+    LIBC.prctl(PR_SET_PDEATHSIG, signal.SIGKILL)
+
+
 def run_vm(arguments, report=None):
     """Run a VM until it ends, and show its console on stderr.
 
@@ -43,18 +50,24 @@ def run_vm(arguments, report=None):
     if sandbox := os.environ.get("FVM_SANDBOX"):
         command += ["-S", sandbox]
     result = None
-    with subprocess.Popen(
-        command,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    ) as vm:
+    with (
+        subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            preexec_fn=end_with_parent,
+        ) as vm,
+        contextlib.ExitStack() as on_exit,
+    ):
+        on_exit.callback(vm.kill)  # if we are interrupted: Popen would wait for its end
         for raw_line in vm.stdout:
             line = raw_line.decode(errors="replace").rstrip()
             if report and line.startswith(report + ": "):
                 result = line.removeprefix(report + ": ")
             elif not is_noise(line) and not line.startswith("fastvm: snapshot saved"):
                 print("  " + line, file=sys.stderr)
+        on_exit.pop_all()  # it has ended by itself
     if vm.returncode < 0:
         say(f"the VM was killed by signal {-vm.returncode}")
     elif vm.returncode > 0:
@@ -180,8 +193,8 @@ def renew_disk(image):
 
     It has to be a copy: running VMs read from the old one, and would see every change.
     """
-    with tempfile.TemporaryDirectory(dir=IMAGES) as directory:
-        copy = Path(directory) / "disk"
+    with work_directory() as work:
+        copy = work / "disk"
         copy_disk(image.disk, copy)
         if not check_filesystem(copy):
             die(f"{image.disk} is damaged; build or import the image again")
@@ -218,7 +231,6 @@ def base_files(recipe_directory):
         "init": (0o755, init),
         "fastvm/init": (0o755, init),
         "fastvm/agent": (0o755, agent),
-        "fastvm/setup": (0o644, (recipe_directory / "setup.sh").read_bytes()),
     }
     warm_script = recipe_directory / "warm.sh"
     if warm_script.exists():
@@ -234,12 +246,20 @@ def unpack_base(disk, size, initramfs):
         die("unpacking the base image failed; is the size in the recipe large enough?")
 
 
-def run_setup(disk, recipe):
+def pack_recipe(directory, archive):
+    """The whole directory, so that setup.sh can use the files next to it."""
+    ownership = ["--owner=0", "--group=0"]
+    run("tar", "-C", directory, "--exclude=./.fvm", *ownership, "-cf", archive, ".")
+    say(f"copying {directory} into the VM, {archive.stat().st_size / 1e6:.1f} MB")
+
+
+def run_setup(disk, recipe, archive):
+    """The VM finds the archive on its second disk, without any file system."""
     say("running setup.sh")
     resources = ["-m", recipe["memory"], "-p", recipe["cpus"]]
     kernel_options = DISK_KERNEL_OPTIONS + " ip=dhcp fvm.setup"
     status = run_vm(
-        [*resources, "-n", "user", "-d", disk, "-a", kernel_options],
+        [*resources, "-n", "user", "-d", disk, "-d", f"{archive},ro", "-a", kernel_options],
         report="fvm-setup",
     )
     if status is None:

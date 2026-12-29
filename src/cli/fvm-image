@@ -12,12 +12,13 @@ of these files in the image directory:
 """
 
 import argparse
+import fcntl
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
-import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -26,18 +27,31 @@ sys.dont_write_bytecode = True  # leave no __pycache__ in the installation
 # Python does this by itself, but not if PYTHONSAFEPATH is set.
 sys.path.insert(0, str(Path(__file__).absolute().parent))
 
-from image_common import DOWNLOAD_TIMEOUT, IMAGES, die, run, say, sha256_of  # noqa: E402
+from image_common import (  # noqa: E402
+    DOWNLOAD_TIMEOUT,
+    DOWNLOADS,
+    IMAGES,
+    WORK,
+    die,
+    locked_directory,
+    remove_abandoned_work,
+    run,
+    say,
+    sha256_of,
+    work_directory,
+)
 from image_disk import (  # noqa: E402
     Image,
     base_files,
     check_filesystem,
     copy_disk,
     make_snapshot,
+    pack_recipe,
     read_recipe,
     run_setup,
     unpack_base,
 )
-from image_download import fetch_layers, write_initramfs  # noqa: E402
+from image_download import fetch_layers, pin, write_initramfs  # noqa: E402
 
 
 def build(options):
@@ -45,26 +59,33 @@ def build(options):
     recipe_file = options.recipe_dir / "recipe"
     recipe = read_recipe(recipe_file)
     if "base" not in recipe:
-        die(f"{recipe_file}: base is missing, such as docker.io/library/debian@sha256:...")
+        die(f"{recipe_file}: base is missing, such as base = debian:12")
     if not shutil.which("passt"):
         die("building needs passt, which gives the VM network access; please install it")
     extra_files = base_files(options.recipe_dir)
-    with tempfile.TemporaryDirectory(dir=IMAGES) as directory:
-        work = Path(directory)
-        say(f"fetching {recipe['base']}")
-        write_initramfs(work / "base.cpio", fetch_layers(recipe["base"]), extra_files)
+    has_setup = (options.recipe_dir / "setup.sh").exists()
+    with work_directory() as work:
+        base = pin(recipe["base"])
+        say(f"fetching {base}")
+        with locked_directory(DOWNLOADS, fcntl.LOCK_SH):  # clean() waits for this
+            write_initramfs(work / "base.cpio", fetch_layers(base), extra_files)
         unpack_base(work / "disk", recipe["size"], work / "base.cpio")
-        run_setup(work / "disk", recipe)
-        shutil.copyfile(recipe_file, work / "recipe")
+        if has_setup:
+            pack_recipe(options.recipe_dir, work / "recipe.tar")
+            run_setup(work / "disk", recipe, work / "recipe.tar")
+        # With the checksum, so that it says what the image was really built from
+        text = re.sub(r"(?m)^\s*base\s*=.*$", f"base = {base}", recipe_file.read_text())
+        (work / "recipe").write_text(text)
         image.replace(work / "disk", work / "recipe")
     make_snapshot(image)
+    if base != recipe["base"] and "@" not in recipe["base"]:
+        say(f"to build from exactly the same again, write this into the recipe:\n  base = {base}")
 
 
 def export_image(options):
     image = Image(options.name)
     image.must_exist()
-    with tempfile.TemporaryDirectory(dir=IMAGES) as directory:
-        work = Path(directory)
+    with work_directory() as work:
         with image.locked():
             copy_disk(image.disk, work / "copy")
             shutil.copyfile(image.recipe, work / "recipe")
@@ -97,8 +118,7 @@ def check_import(path, expected):
 
 def import_image(options):
     image = Image(options.name)
-    with tempfile.TemporaryDirectory(dir=IMAGES) as directory:
-        work = Path(directory)
+    with work_directory() as work:
         archive = options.source
         if re.match(r"https?://", archive):
             archive = work / "download"
@@ -138,6 +158,17 @@ def remove(options):
         image.recipe.unlink(missing_ok=True)
 
 
+def clean(_options):
+    freed = 0
+    with locked_directory(DOWNLOADS):
+        for path in DOWNLOADS.iterdir():
+            freed += path.stat().st_size
+            path.unlink()
+    with locked_directory(WORK):
+        remove_abandoned_work()
+    print(f"deleted {freed / 1e6:.0f} MB of downloads")
+
+
 # ---- Command line
 
 
@@ -160,18 +191,19 @@ def add_build_command(commands):
         "build",
         build,
         "Build an image from a recipe",
-        "Downloads a container image, unpacks it to a disk, and runs setup.sh in a VM that has "
-        "internet access. An existing image of that name is replaced if all of this succeeds.",
+        "Downloads a container image, unpacks it to a disk, and runs setup.sh as root in a VM that "
+        "has internet access. An existing image of that name is replaced if all of this succeeds.",
     )
     command.add_argument("name", metavar="NAME", help="what to call the image")
     command.add_argument(
         "recipe_dir",
         metavar="RECIPE_DIR",
         type=Path,
-        help="directory with the files recipe (lines like KEY = VALUE; the keys are base, such "
-        "as docker.io/library/debian@sha256:..., size, memory in MiB, and cpus), setup.sh "
-        "(installs what the image needs), and optionally warm.sh (runs before the snapshot is "
-        "taken, so that what it loads is in memory in every VM)",
+        help="directory with the file recipe (lines like KEY = VALUE; the keys are base, such "
+        "as debian:12, size, memory in MiB, and cpus), and optionally setup.sh (installs what "
+        "the image needs; runs in a copy of this directory, so it can use other files in it) and "
+        "warm.sh (runs before the snapshot is taken, so that what it loads is in memory in every "
+        "VM)",
     )
 
 
@@ -228,6 +260,13 @@ def parse_arguments():
     add_export_and_import_commands(commands)
     add_snap_command(commands)
     add_command(commands, "ls", list_images, "List the images")
+    add_command(
+        commands,
+        "clean",
+        clean,
+        "Delete downloaded base images",
+        "They are only needed to build an image from the same base again. Images stay.",
+    )
     command = add_command(commands, "rm", remove, "Delete an image")
     command.add_argument("name", metavar="NAME", help="the image to delete")
     return parser.parse_args()
@@ -236,8 +275,12 @@ def parse_arguments():
 def main():
     os.environ["PATH"] += ":/usr/sbin:/sbin"  # where some distributions keep mke2fs and others
     options = parse_arguments()
+    # So that everything is cleaned up, like after Ctrl-C
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
     try:
         options.function(options)
+    except KeyboardInterrupt:
+        sys.exit(128 + signal.SIGINT)
     except urllib.error.URLError as error:
         die(f"download failed: {error}")
     except OSError as error:

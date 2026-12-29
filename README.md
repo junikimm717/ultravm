@@ -82,7 +82,11 @@ computer's memory, set a limit once. It holds for all your VMs together, and fur
 from your computer, forward a port: `-n user,fwd=8080:80` makes port 80 of the VM available on `127.0.0.1:8080`.
 
 **Your own image.** Write a directory with a `recipe` and a `setup.sh` that installs what you need, then run
-`fvm image build NAME DIRECTORY`. See [images](docs/images.md).
+`fvm image build NAME DIRECTORY`. See [images](docs/images.md). A recipe can be a single line, `base = debian:12`. To keep the
+images of a project in its own directory instead of your home directory, run `fvm init` there first.
+
+**With an AI agent.** Tell it to read [docs/agents.md](docs/agents.md). It says how to use `fvm` without leaving things all over
+your computer.
 
 `fvm` without arguments lists all options.
 
@@ -129,6 +133,7 @@ On a laptop with a Ryzen AI 9 HX 370, 100 VMs started at once from the numpy sna
 - [How it works](docs/how-it-works.md), including what the VM lacks compared to a real computer
 - [Web terminal](docs/web.md): give others a VM in their browser
 - [Images](docs/images.md): write, build, share
+- [For AI agents](docs/agents.md): the short version, to point an agent to
 - [Many VMs at once](docs/many-vms.md): what a computer can take, and how to set limits
 - [Security](docs/security.md), [performance](docs/performance.md)
 - [Using the hypervisor directly](docs/hypervisor.md), for example to take a snapshot of your own program

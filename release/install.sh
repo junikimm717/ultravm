@@ -104,7 +104,7 @@ install_files() {
     mkdir -p "$bin" "$(dirname "$target")"
     rm -rf "$target.new" "$target.old"
     cp -R "$source/lib" "$target.new"
-    cp -R "$source"/{LICENSE,README.md,images} "$target.new/"
+    cp -R "$source"/{LICENSE,README.md,docs,images} "$target.new/"
     if [ -e "$target" ]; then
         mv "$target" "$target.old"
     fi

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Runs as process 1 in the VMs that prepare an image. The kernel's command line says what to do:
 #   fvm.unpack   copy the base image, which is in memory, to the disk
-#   fvm.setup    run the recipe's setup.sh
+#   fvm.setup    run the setup.sh of the recipe, whose directory is an archive on the second disk
 #   otherwise    run warm.sh, and continue inside the agent, which takes the snapshot
 set -eu
 
@@ -20,11 +20,15 @@ power_off() {
 trap power_off EXIT # also after an error, whose message is then the last one on the console
 
 unpack() {
-    mkdir -p /dev /mnt
+    mkdir -p /dev /mnt /fastvm/base
+    # Shows the base image without what is mounted in it. The cp of small systems such as Alpine
+    # has no option to skip that.
+    mount -o bind / /fastvm/base
     mount -t devtmpfs dev /dev
     mount -t ext4 /dev/vda /mnt
-    cp -ax /. /mnt/
+    cp -a /fastvm/base/. /mnt/
     rm -f /mnt/init
+    rmdir /mnt/fastvm/base
     umount /mnt
     echo "fvm-unpack: ok"
 }
@@ -42,9 +46,12 @@ mount_system_directories() {
 
 run_setup() {
     status=0
-    cd /root
-    sh -e /fastvm/setup || status=$?
+    mkdir /fastvm/recipe
+    cd /fastvm/recipe
+    tar -xf /dev/vdb
+    sh -e setup.sh || status=$?
     cd /
+    rm -rf /fastvm/recipe
     sync
     mount -o remount,ro / 2>/dev/null || true
     echo "fvm-setup: $status"

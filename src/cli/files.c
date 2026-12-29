@@ -54,7 +54,9 @@ static int finish(struct host_tar tar, int guest_status)
 int push_directory(int channel, const struct guest_command *settings, const char *host_directory,
 		   const char *guest_directory)
 {
-	char *pack[] = {"tar", "-C", (char *)host_directory, "-cf", "-", ".", NULL};
+	// Images of the project are big, and useless in a VM
+	char *pack[] = {"tar", "-C", (char *)host_directory, "--exclude=./.fvm", "-cf", "-",
+			".",   NULL};
 	char *unpack[] = {
 	    "sh",
 	    "-c",

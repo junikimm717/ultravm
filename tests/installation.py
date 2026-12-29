@@ -21,7 +21,8 @@ def release_of(test):
     (release / "lib/VERSION").write_text(test.fvm("version").stdout)
     for name in ("LICENSE", "README.md", "release/install.sh"):
         shutil.copy(ROOT / name, release)
-    shutil.copytree(ROOT / "images", release / "images")
+    for name in ("docs", "images"):
+        shutil.copytree(ROOT / name, release / name)
     checksums = "find . -type f ! -name SHA256SUMS -exec sha256sum {} + > SHA256SUMS"
     subprocess.run(checksums, shell=True, cwd=release, check=True)
     return release

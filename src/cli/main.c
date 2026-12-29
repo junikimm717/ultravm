@@ -15,6 +15,7 @@
 #include "fvm.h"
 #include "guest_channel.h"
 #include "help.h"
+#include "home.h"
 #include "image.h"
 #include "launch_time.h"
 #include "limits.h"
@@ -207,6 +208,14 @@ static int limits(struct options *options, char **arguments)
 	return 0;
 }
 
+static int init(struct options *options, char **arguments)
+{
+	(void)options;
+	(void)arguments;
+	init_project();
+	return 0;
+}
+
 static int version(struct options *options, char **arguments)
 {
 	(void)options;
@@ -216,15 +225,11 @@ static int version(struct options *options, char **arguments)
 }
 
 static const struct subcommand subcommands[] = {
-    {"run", 1, -1, run, help_run},
-    {"start", 2, 2, start, help_start},
-    {"exec", 1, -1, exec, help_exec},
-    {"push", 3, 3, push, help_push},
-    {"pull", 3, 3, pull, help_pull},
-    {"stop", 1, 1, stop, help_stop},
-    {"ls", 0, 0, list, help_ls},
-    {"limits", 0, 2, limits, help_limits},
-    {"version", 0, 0, version, help_version},
+    {"run", 1, -1, run, help_run},    {"start", 2, 2, start, help_start},
+    {"exec", 1, -1, exec, help_exec}, {"push", 3, 3, push, help_push},
+    {"pull", 3, 3, pull, help_pull},  {"stop", 1, 1, stop, help_stop},
+    {"ls", 0, 0, list, help_ls},      {"limits", 0, 2, limits, help_limits},
+    {"init", 0, 0, init, help_init},  {"version", 0, 0, version, help_version},
 };
 
 static const struct subcommand *find_subcommand(const char *name)

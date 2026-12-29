@@ -42,6 +42,7 @@ const char help_overview[] =
 	"\n"
 	"Other:\n"
 	"  fvm image ...                     build, import, export, list and remove images\n"
+	"  fvm init                          keep the images of this directory in the directory\n"
 	"  fvm limits [vms=N] [memory=MIB]   how many VMs may run at once; more have to wait\n"
 	"  fvm version\n"
 	"\n"
@@ -126,6 +127,13 @@ const char help_limits[] =
 	"\n"
 	"'none' instead of a number removes a limit. VMs that were started while there was none\n"
 	"are not counted.\n";
+
+const char help_init[] =
+	"usage: fvm init\n"
+	"\n"
+	"Creates .fvm in the current directory. Whenever fvm runs there or below, it keeps its\n"
+	"images in it, instead of in ~/.local/share/fvm. Then a project can be deleted with\n"
+	"everything that belongs to it. FVM_HOME takes precedence.\n";
 
 const char help_version[] =
 	"usage: fvm version\n"
