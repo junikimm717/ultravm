@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Starts VMs, and keeps track of those that stay running.
 //
-// Each of those has two files in a private directory: NAME.sock, on which the VM accepts clients,
-// and NAME.pid.
+// Each of those has three files in a private directory: NAME.sock, on which the VM accepts clients,
+// NAME.pid, and NAME.from, with the path of the snapshot that it was started from.
 #define _GNU_SOURCE
 #include "vm.h"
 
@@ -86,19 +86,30 @@ static struct sockaddr_un socket_address(const char *name)
 	return address;
 }
 
-static void pid_file_path(char *path, size_t size, const char *name)
+static void vm_file_path(char *path, size_t size, const char *name, const char *extension)
 {
 	check_name(name);
-	snprintf(path, size, "%s/%s.pid", runtime_directory(), name);
+	snprintf(path, size, "%s/%s.%s", runtime_directory(), name, extension);
+}
+
+static void write_vm_file(const char *name, const char *extension, const char *text)
+{
+	char path[PATH_MAX];
+	vm_file_path(path, sizeof(path), name, extension);
+	FILE *file = fopen(path, "we");
+	if (!file || fprintf(file, "%s\n", text) < 0 || fclose(file))
+		die("cannot write %s: %s", path, strerror(errno));
 }
 
 static void forget_vm(const char *name)
 {
 	struct sockaddr_un address = socket_address(name);
-	char pid_file[PATH_MAX];
-	pid_file_path(pid_file, sizeof(pid_file), name);
 	unlink(address.sun_path);
-	unlink(pid_file);
+	for (int i = 0; i < 2; i++) {
+		char path[PATH_MAX];
+		vm_file_path(path, sizeof(path), name, i ? "pid" : "from");
+		unlink(path);
+	}
 }
 
 static void find_hypervisor(char *path, size_t size)
@@ -232,16 +243,15 @@ struct vm start_named_vm(const char *snapshot, const struct vm_options *options,
 	int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	if (bind(listener, (struct sockaddr *)&address, sizeof(address)) || listen(listener, 16))
 		die("cannot listen on %s: %s", address.sun_path, strerror(errno));
+	char *full_path = realpath(snapshot, NULL);
+	write_vm_file(name, "from", full_path ? full_path : snapshot);
+	free(full_path);
 	struct vm vm = start_vm(snapshot, options, "listenfd", listener, place, true);
 	close(listener);
 
-	char pid_file[PATH_MAX];
-	pid_file_path(pid_file, sizeof(pid_file), name);
-	FILE *file = fopen(pid_file, "w");
-	if (!file || fprintf(file, "%d\n", vm.pid) < 0 || fclose(file)) {
-		kill(vm.pid, SIGKILL);
-		die("cannot write %s: %s", pid_file, strerror(errno));
-	}
+	char pid[16];
+	snprintf(pid, sizeof(pid), "%d", vm.pid);
+	write_vm_file(name, "pid", pid);
 	close(lock);
 	return vm;
 }
@@ -282,11 +292,22 @@ static bool is_vm_process(pid_t pid)
 	return matches;
 }
 
+void read_snapshot_path(char *path, size_t size, const char *name)
+{
+	char file_path[PATH_MAX];
+	vm_file_path(file_path, sizeof(file_path), name, "from");
+	FILE *file = fopen(file_path, "re");
+	if (!file || !fgets(path, size, file))
+		die("cannot find out which image the VM %s was started from", name);
+	path[strcspn(path, "\n")] = '\0';
+	fclose(file);
+}
+
 void stop_vm(const char *name)
 {
 	char pid_file[PATH_MAX];
 	int lock = lock_runtime_directory();
-	pid_file_path(pid_file, sizeof(pid_file), name);
+	vm_file_path(pid_file, sizeof(pid_file), name, "pid");
 	FILE *file = fopen(pid_file, "r");
 	int pid;
 	if (!file || fscanf(file, "%d", &pid) != 1 || pid < 2)

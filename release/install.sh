@@ -131,7 +131,7 @@ check_system() {
     if ! unshare -Urn true 2>/dev/null; then
         note "unprivileged user namespaces are not available. Set FVM_SANDBOX=no-userns"
     fi
-    for tool in python3 zstd mke2fs e2fsck debugfs e2image; do
+    for tool in python3 zstd mke2fs e2fsck e2image; do
         have "$tool" || note "$tool is not installed. 'fvm image' needs it"
     done
     case ":$PATH:" in

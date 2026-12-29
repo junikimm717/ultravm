@@ -7,9 +7,14 @@ For people deciding whether to trust this with hostile code, and for contributor
 The attacker controls everything inside the VM, including its kernel. The goal is that this gives them nothing on the host:
 no files, no other processes, no network beyond what you allowed.
 
-Trusted are the host's Linux with KVM, `passt`, the guest kernel file, and **snapshots and images**. A snapshot names the
-files to open as disks. Images are prepared by programs on the host (`e2fsck`, `debugfs`) that have to read their file
-system. So only import images from people you trust, and pass the checksum to `fvm image import`.
+Trusted are the host's Linux with KVM, `passt`, the guest kernel file, and **snapshots**. A snapshot names the
+files to open as disks, so only use those that this computer has made. `fvm image import` never takes one from others.
+
+The disk of an image may contain anything, also a manipulated file system, for example after `fvm save`. It is only used inside
+VMs. The exception is `fvm image export`, which reads it with `e2fsck` and `e2image` on the host, so do not export images that you
+do not trust. And of course the programs in an image can lie to whoever uses it: pass the checksum to `fvm image import`.
+
+While an image is booted to take its snapshot, its services run without any network connection.
 
 A repository could bring a directory `.fvm` with images along. `fvm` only uses one that `fvm init` has made on this computer: it
 contains a secret that is also in `~/.config/fvm`. It is not copied into VMs with `-i` or `push`. Keep it to yourself.

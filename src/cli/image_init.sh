@@ -3,7 +3,7 @@
 # Runs as process 1 in the VMs that prepare an image. The kernel's command line says what to do:
 #   fvm.unpack   copy the base image, which is in memory, to the disk
 #   fvm.setup    run the setup.sh of the recipe, whose directory is an archive on the second disk
-#   otherwise    run warm.sh, and continue inside the agent, which takes the snapshot
+#   otherwise    start services, run warm.sh, and continue as the agent, which takes the snapshot
 set -eu
 
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -29,6 +29,7 @@ unpack() {
     cp -a /fastvm/base/. /mnt/
     rm -f /mnt/init
     rmdir /mnt/fastvm/base
+    chmod 755 /mnt # what cp takes over from an initramfs is writable for everyone
     umount /mnt
     echo "fvm-unpack: ok"
 }
@@ -57,7 +58,37 @@ run_setup() {
     echo "fvm-setup: $status"
 }
 
+# What a system normally starts at boot: the services that packages like redis-server have
+# registered (in the way of Debian), and a script for everything else.
+start_services() {
+    for service in /etc/rc2.d/S*; do
+        if [ -x "$service" ]; then
+            run_for_at_most 60 "$service" start
+        fi
+    done
+    if [ -x /etc/rc.local ]; then
+        run_for_at_most 5 /etc/rc.local
+    fi
+}
+
+# After that time we go on without it. It keeps running, because it may be a server.
+run_for_at_most() {
+    seconds=$1
+    shift
+    "$@" </dev/null >>/var/log/fvm-boot.log 2>&1 &
+    while kill -0 $! 2>/dev/null; do
+        if [ "$seconds" = 0 ]; then
+            return
+        fi
+        sleep 1
+        seconds=$((seconds - 1))
+    done
+    wait $! || echo "fvm: $1 failed with exit status $?" >>/var/log/fvm-boot.log
+}
+
 become_agent() {
+    rm -f /var/log/fvm-boot.log
+    start_services
     # Files that this reads and programs that it leaves running are part of the snapshot.
     if [ -e /fastvm/warm ]; then
         sh /fastvm/warm >/dev/null 2>&1 || true

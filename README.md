@@ -85,6 +85,9 @@ from your computer, forward a port: `-n user,fwd=8080:80` makes port 80 of the V
 `fvm image build NAME DIRECTORY`. See [images](docs/images.md). A recipe can be a single line, `base = debian:12`. To keep the
 images of a project in its own directory instead of your home directory, run `fvm init` there first.
 
+**From a running VM.** `fvm save job1 ready` makes an image from what is on the disk of `job1`. So one agent can prepare a VM with
+internet access, and others get copies [without it](docs/images.md#make-one-from-a-running-vm).
+
 **With an AI agent.** Tell it to read [docs/agents.md](docs/agents.md). It says how to use `fvm` without leaving things all over
 your computer.
 

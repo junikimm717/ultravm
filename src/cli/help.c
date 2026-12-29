@@ -37,6 +37,7 @@ const char help_overview[] =
 	"  fvm exec [OPTIONS] NAME -- COMMAND...\n"
 	"  fvm push NAME HOST_DIR VM_DIR     copy a directory into the VM\n"
 	"  fvm pull NAME VM_DIR HOST_DIR     copy a directory out of the VM\n"
+	"  fvm save NAME IMAGE               make an image from it, to start others like it\n"
 	"  fvm ls                            list these VMs\n"
 	"  fvm stop NAME\n"
 	"\n"
@@ -102,6 +103,21 @@ const char help_pull[] =
 	"is in there, and must not be able to overwrite anything of yours.\n"
 	"\n"
 	"  -t SECONDS     give up after this time; the exit status is then 124\n";
+
+const char help_save[] =
+	"usage: fvm save [-t SECONDS] NAME IMAGE\n"
+	"\n"
+	"Makes an image from what is on the disk of a VM that was started with 'fvm start'. New\n"
+	"VMs of it can get other permissions, such as no network. Replaces an existing image.\n"
+	"\n"
+	"Running programs do not come along, nor do files in /tmp, /run and /dev/shm. The\n"
+	"image is booted once, and starts its services: those in /etc/rc2.d, where Debian's\n"
+	"packages put them, and /etc/rc.local. They then run in every new VM from the start.\n"
+	"Their messages are in /var/log/fvm-boot.log.\n"
+	"\n"
+	"The VM goes on running. Programs that write have to wait while its disk is copied.\n"
+	"\n"
+	"  -t SECONDS     give up copying after this time; the exit status is then 124\n";
 
 const char help_stop[] =
 	"usage: fvm stop NAME\n"

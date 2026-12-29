@@ -6,15 +6,18 @@ import ctypes
 import fcntl
 import os
 import re
-import shutil
 import signal
+import socket
 import subprocess
 import sys
 
 from image_common import IMAGES, PROGRAMS, die, run, say, work_directory
+from image_download import write_small_initramfs
 
 KERNEL_OPTIONS = "console=ttyS0 quiet reboot=t panic=-1"
 DISK_KERNEL_OPTIONS = KERNEL_OPTIONS + " root=/dev/vda rw init=/fastvm/init"
+# What passt tells a VM by DHCP. The addresses are those in src/vmm/egress_filter.h.
+NETWORK_KERNEL_OPTION = "ip=10.0.2.15::10.0.2.2:255.255.255.0::eth0:off:169.254.1.1"
 PR_SET_PDEATHSIG = 1
 LIBC = ctypes.CDLL(None)
 
@@ -41,7 +44,7 @@ def end_with_parent():
     LIBC.prctl(PR_SET_PDEATHSIG, signal.SIGKILL)
 
 
-def run_vm(arguments, report=None):
+def run_vm(arguments, report=None, keep_open=()):
     """Run a VM until it ends, and show its console on stderr.
 
     With a report, return what comes after "REPORT: " on the console, or None if nothing did.
@@ -57,6 +60,7 @@ def run_vm(arguments, report=None):
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             preexec_fn=end_with_parent,
+            pass_fds=keep_open,
         ) as vm,
         contextlib.ExitStack() as on_exit,
     ):
@@ -144,35 +148,30 @@ def has_current_snapshot(image):
     return image.key.read_bytes() == current_key(image)
 
 
-def install_agent(disk):
-    """Put this build's agent on the disk, without mounting it, which would need root."""
-    commands = f"""\
-cd /fastvm
-rm agent
-write "{PROGRAMS}/fvm-agent" agent
-set_inode_field agent mode 0100755
-"""
-    quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-    run("debugfs", "-w", "-f", "-", disk, input=commands.encode(), **quiet)
-    # debugfs reports success even if a command has failed, for example because the disk is full.
-    show = ["debugfs", "-R", "cat /fastvm/agent", disk]
-    written = run(*show, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
-    if written != (PROGRAMS / "fvm-agent").read_bytes():
-        die(f"cannot write to {disk}; is it full? Build the image again with a larger size")
+def boot_and_save(image, work):
+    """Boot the image. When its start script is done, the VM saves itself and ends.
 
-
-def boot_and_save(image):
-    """Boot the image. When its init script is done, the VM saves itself and ends."""
+    The agent comes first, and puts the current version of itself on the disk. The VM has a network
+    card, but it leads nowhere: what was put on the disk without internet access must not get it.
+    """
+    programs = {
+        "init": (PROGRAMS / "fvm-agent").read_bytes(),
+        "start": (PROGRAMS / "image_init.sh").read_bytes(),
+    }
+    write_small_initramfs(work / "start.cpio", programs)
     recipe = read_recipe(image.recipe)
-    network, kernel_options = [], DISK_KERNEL_OPTIONS
-    if shutil.which("passt"):
-        network = ["-n", "user"]
-        kernel_options += " ip=dhcp"
-    else:
-        say("passt is not installed, so these VMs will have no network card")
     resources = ["-m", recipe["memory"], "-p", recipe["cpus"]]
-    files = ["-d", image.disk, "-s", image.snapshot]
-    run_vm([*resources, "-x", "none", *network, *files, "-a", kernel_options])
+    files = ["-i", work / "start.cpio", "-d", image.disk, "-s", image.snapshot]
+    # Linux hands words that it does not know on to the first program, here the agent.
+    kernel_options = f"{KERNEL_OPTIONS} {NETWORK_KERNEL_OPTION} prepare-disk"
+    ours, theirs = socket.socketpair()
+    theirs.close()
+    with ours:
+        network = ["-n", f"fd:{ours.fileno()}"]
+        run_vm(
+            [*resources, "-x", "none", *network, *files, "-a", kernel_options],
+            keep_open=[ours.fileno()],
+        )
 
 
 def is_snapshot(path):
@@ -188,21 +187,6 @@ def copy_disk(disk, copy):
     copy.chmod(0o600)
 
 
-def renew_disk(image):
-    """Replace the disk by a repaired copy with the current agent.
-
-    It has to be a copy: running VMs read from the old one, and would see every change.
-    """
-    with work_directory() as work:
-        copy = work / "disk"
-        copy_disk(image.disk, copy)
-        if not check_filesystem(copy):
-            die(f"{image.disk} is damaged; build or import the image again")
-        install_agent(copy)
-        image.remove_snapshot()
-        os.replace(copy, image.disk)
-
-
 def make_snapshot(image, even_if_current=False):
     # Several VMs may be started at once and all find the snapshot out of date. The first one
     # makes it, and the others wait for the lock and then find it done.
@@ -211,8 +195,12 @@ def make_snapshot(image, even_if_current=False):
         if has_current_snapshot(image) and not even_if_current:
             return
         say(f"preparing {image.name} for this machine")
-        renew_disk(image)
-        boot_and_save(image)
+        with work_directory() as work:
+            # A copy, because running VMs read from the old disk, and would see every change
+            copy_disk(image.disk, work / "disk")
+            image.remove_snapshot()
+            os.replace(work / "disk", image.disk)
+            boot_and_save(image, work)
         # From now on every VM relies on the disk being as it was when the snapshot was made.
         image.disk.chmod(0o400)
         if not is_snapshot(image.snapshot):

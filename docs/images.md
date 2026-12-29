@@ -30,12 +30,42 @@ start faster:
 
     python3 -c 'import numpy'
 
+## Start services at boot
+
+There is no systemd. Before the snapshot is taken, the VM starts what a Debian system without it would:
+
+- the services in `/etc/rc2.d`. Packages such as `redis-server` put themselves there; `update-rc.d NAME enable` does it by hand.
+  Each one has 60 seconds
+- `/etc/rc.local`, if you create it and make it executable. After 5 seconds the VM goes on without waiting for it, so it may
+  be a server that runs in the foreground
+
+They are then already running in every VM, from its first moment. Their messages are in `/var/log/fvm-boot.log`. There is no
+internet access at that point, and all VMs start with the same state of these programs, so a service must not keep random
+numbers for later, such as session keys that it made at the start.
+
 ## Build and use it
 
     fvm image build numbers ./numbers
     fvm run numbers -- python3 -c 'import numpy; print(numpy.arange(10).sum())'
 
 Building needs `passt`. The VM always runs with the memory and processors from the recipe. To change them, build again.
+
+## Make one from a running VM
+
+    fvm start -n user dev builder       # with internet
+    fvm exec builder -- ...             # install and set up, as long as you like
+    fvm save builder ready              # the image "ready"; the VM goes on running
+    fvm run ready -- ...                # without internet, because there is no -n
+
+This is good for trying things out, and for handing over: somebody, or an AI agent, prepares a VM with many permissions,
+and others work in copies with few. Network, time limit (`-t`) and disk writes (`-q`) are chosen for each VM when it starts, and
+nothing in the VM can change them.
+
+What is on the disk comes along, also passwords and keys that somebody has left there. Running programs do not, nor do files
+in `/tmp`, `/run` and `/dev/shm`. The image is booted once, and starts its services as described above. Whatever the first user
+has planted is in there, too: the copies are locked in, but do not take their results for honest.
+
+A recipe is better for the long run, because it shows what is in the image and can be repeated.
 
 ## Share it
 
@@ -44,8 +74,7 @@ Building needs `passt`. The VM always runs with the memory and processors from t
 
 Without a checksum, `import` prints the one it found and goes on. The file works on any x86-64 computer. The snapshot is not
 part of it: `fvm` makes one on each computer, in a few seconds, and again whenever the processor or the version of `fvm`
-changes. [Why](how-it-works.md#images-and-snapshots). If `passt` is missing at that moment, the VMs have no network card and
-`-n user` does not work. Install it, then make the snapshot again.
+changes. [Why](how-it-works.md#images-and-snapshots).
 
 ## Manage them
 

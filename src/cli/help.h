@@ -8,6 +8,7 @@ extern const char help_start[];
 extern const char help_exec[];
 extern const char help_push[];
 extern const char help_pull[];
+extern const char help_save[];
 extern const char help_stop[];
 extern const char help_ls[];
 extern const char help_limits[];

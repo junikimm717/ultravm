@@ -55,6 +55,19 @@ It runs in a copy of `vm/`, so put files that it needs there. The copy is delete
 
 To change the image, edit the files and build again. The old one stays if the build fails.
 
+## Hand over a VM
+
+To let others continue from what you have set up, but with fewer permissions:
+
+    fvm save NAME IMAGE                        # what is on the disk becomes an image; the VM goes on running
+    fvm run -t 60 IMAGE -- ...                 # a copy, without internet unless there is -n user
+
+- Set up services so that they start at boot. There is no systemd. What Debian packages install does so by itself. For
+  everything else create `/etc/rc.local`, executable, starting with `#!/bin/sh`. It may run a server in the foreground.
+- Files in `/tmp`, `/run` and `/dev/shm` are lost.
+- Delete passwords, keys and logins before you save, for example in `~/.config`, `~/.netrc` and the history of the shell.
+- Check the result: `fvm run IMAGE -- cat /var/log/fvm-boot.log`, and try the services.
+
 ## When something goes wrong
 
 | Exit status or message | Meaning |

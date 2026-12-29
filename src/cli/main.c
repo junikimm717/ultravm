@@ -20,6 +20,7 @@
 #include "launch_time.h"
 #include "limits.h"
 #include "places.h"
+#include "save.h"
 #include "vm.h"
 
 #define HOME_IN_VM "/root"
@@ -184,6 +185,12 @@ static int pull(struct options *options, char **arguments)
 			      arguments[2]);
 }
 
+static int save(struct options *options, char **arguments)
+{
+	options->command.deadline = deadline_after(options->time_limit);
+	return save_vm(arguments[0], arguments[1], &options->command);
+}
+
 static int stop(struct options *options, char **arguments)
 {
 	(void)options;
@@ -225,11 +232,17 @@ static int version(struct options *options, char **arguments)
 }
 
 static const struct subcommand subcommands[] = {
-    {"run", 1, -1, run, help_run},    {"start", 2, 2, start, help_start},
-    {"exec", 1, -1, exec, help_exec}, {"push", 3, 3, push, help_push},
-    {"pull", 3, 3, pull, help_pull},  {"stop", 1, 1, stop, help_stop},
-    {"ls", 0, 0, list, help_ls},      {"limits", 0, 2, limits, help_limits},
-    {"init", 0, 0, init, help_init},  {"version", 0, 0, version, help_version},
+    {"run", 1, -1, run, help_run},
+    {"start", 2, 2, start, help_start},
+    {"exec", 1, -1, exec, help_exec},
+    {"push", 3, 3, push, help_push},
+    {"pull", 3, 3, pull, help_pull},
+    {"stop", 1, 1, stop, help_stop},
+    {"save", 2, 2, save, help_save},
+    {"ls", 0, 0, list, help_ls},
+    {"limits", 0, 2, limits, help_limits},
+    {"init", 0, 0, init, help_init},
+    {"version", 0, 0, version, help_version},
 };
 
 static const struct subcommand *find_subcommand(const char *name)

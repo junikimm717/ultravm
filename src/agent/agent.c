@@ -8,6 +8,7 @@
 
 #include <linux/eventpoll.h>
 
+#include "disk.h"
 #include "multiplexer.h"
 #include "process.h"
 #include "protocol.h"
@@ -370,6 +371,10 @@ int main(int argc, char **argv)
 {
 	if (argc > 2 && !strcmp(argv[1], "multiplex"))
 		return multiplex(argv + 2);
+	if (argc == 2 && !strcmp(argv[1], "send-disk"))
+		return send_disk();
+	if (argc == 2 && !strcmp(argv[1], "prepare-disk"))
+		return prepare_disk();
 	port_changes = syscall(__NR_epoll_create1, 0);
 	if (!accept_next_client()) {
 		dprintf(2, "fvm-agent: no channel to the host; start the VM with -x\n");

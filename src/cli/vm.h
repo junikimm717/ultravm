@@ -3,6 +3,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <sys/types.h>
 
 struct vm_options {
@@ -30,6 +31,9 @@ void show_messages(const struct vm *vm, int patience);
 
 // Returns -1 if there is no running VM of that name.
 int connect_to_vm(const char *name);
+
+// Writes the path of the snapshot that a VM was started from.
+void read_snapshot_path(char *path, size_t size, const char *name);
 
 void stop_vm(const char *name);
 void list_vms(void);

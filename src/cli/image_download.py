@@ -225,6 +225,15 @@ class CpioWriter:
         self.add("TRAILER!!!", 0)
 
 
+def write_small_initramfs(output, programs):
+    """programs maps names to content."""
+    with open(output, "wb") as file:
+        cpio = CpioWriter(file)
+        for name, content in programs.items():
+            cpio.add(name, cpio.FILE | 0o755, content)
+        cpio.finish()
+
+
 def write_initramfs(output, layer_paths, extra_files):
     """extra_files maps paths to (permissions, content)."""
     tree = {}
