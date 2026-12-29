@@ -1,0 +1,323 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// The agent's side of what protocol.h describes: receives commands, runs them, one after the other,
+// and passes their input and output on. For several at the same time there are several processes.
+#include "conversation.h"
+#include "nolibc.h"
+#include "process.h"
+#include "protocol.h"
+#include "terminal.h"
+
+static int connection = -1;
+static int client_spoke; // it has sent something
+
+static unsigned char frame[FRAME_MAX_SIZE]; // the frame being received
+static unsigned int frame_received;
+
+// The command that the client is describing.
+static char *arguments[COMMAND_MAX_ARGUMENTS + 1];
+static char *variables[COMMAND_MAX_VARIABLES + 1];
+static char *directory;
+static unsigned int argument_count, variable_count;
+static struct terminal terminal = {-1, -1}; // if it wants one
+static char strings[COMMAND_MAX_SIZE];      // what the pointers above point to
+static unsigned int strings_used;
+
+// Input that the process has not taken yet.
+static unsigned char pending[FRAME_MAX_PAYLOAD];
+static unsigned int pending_length, pending_offset;
+
+// Returns 0 when the client is gone.
+static int send_all(const unsigned char *data, unsigned int length)
+{
+	while (length) {
+		ssize_t sent = write(connection, data, length);
+		if (sent > 0) {
+			data += sent;
+			length -= sent;
+			continue;
+		}
+		if (sent < 0 && errno != EAGAIN)
+			return 0; // direct connections report the end like this, not with POLLHUP
+		struct pollfd writable = {connection, POLLOUT, 0};
+		poll(&writable, 1, 1000);
+		if (writable.revents & (POLLHUP | POLLERR))
+			return 0;
+	}
+	return 1;
+}
+
+// The payload starts FRAME_HEADER_SIZE bytes into the buffer; this fills in the header before it.
+// Returns 0 when the client is gone.
+static int send_frame(char type, unsigned char *buffer, unsigned int length)
+{
+	buffer[0] = type;
+	memcpy(buffer + 1, &length, sizeof(length));
+	return send_all(buffer, FRAME_HEADER_SIZE + length);
+}
+
+// Returns 1 when a whole frame is there, 0 when there is nothing more to read yet, and -1 when the
+// client is gone or sends nonsense.
+static int receive_frame(void)
+{
+	for (;;) {
+		unsigned int wanted = FRAME_HEADER_SIZE;
+		if (frame_received >= FRAME_HEADER_SIZE) {
+			unsigned int length;
+			memcpy(&length, frame + 1, sizeof(length));
+			if (length > FRAME_MAX_PAYLOAD)
+				return -1;
+			wanted += length;
+			if (frame_received == wanted)
+				return 1;
+		}
+		ssize_t count = read(connection, frame + frame_received, wanted - frame_received);
+		if (count == 0)
+			return -1;
+		if (count < 0)
+			return errno == EAGAIN ? 0 : -1;
+		frame_received += count;
+		client_spoke = 1;
+	}
+}
+
+// Makes room for the next frame. Returns the length of this one's payload, which stays in place
+// until receive_frame() is called again.
+static unsigned int finish_frame(void)
+{
+	unsigned int length = frame_received - FRAME_HEADER_SIZE;
+	frame_received = 0;
+	return length;
+}
+
+// Copies the payload to where it survives the next frame. Returns 0 if there is no space left.
+static char *keep_string(unsigned int length)
+{
+	if (strings_used + length + 1 > sizeof(strings))
+		return 0;
+	char *copy = strings + strings_used;
+	memcpy(copy, frame + FRAME_HEADER_SIZE, length);
+	copy[length] = 0;
+	strings_used += length + 1;
+	return copy;
+}
+
+static void add_string(char **list, unsigned int *count, unsigned int limit, unsigned int length)
+{
+	if (*count == limit)
+		return;
+	char *string = keep_string(length);
+	if (string)
+		list[(*count)++] = string;
+}
+
+static void forget_command(void)
+{
+	argument_count = variable_count = strings_used = 0;
+	directory = 0;
+	close_fd(&terminal.ours);
+	close_fd(&terminal.theirs);
+}
+
+// Sends the client some of what the process wrote. Returns 1 if there was something, 0 if not (yet,
+// or no more), and -1 when the client is gone.
+static int forward(int *from, char type)
+{
+	static unsigned char buffer[FRAME_HEADER_SIZE + 32768];
+	if (*from < 0)
+		return 0;
+	ssize_t count = read(*from, buffer + FRAME_HEADER_SIZE, sizeof(buffer) - FRAME_HEADER_SIZE);
+	if (count == 0 || (count < 0 && errno != EAGAIN)) // a terminal ends with an error
+		close_fd(from);
+	if (count <= 0)
+		return 0;
+	return send_frame(type, buffer, count) ? 1 : -1;
+}
+
+static int confirm_input(void)
+{
+	unsigned char header[FRAME_HEADER_SIZE];
+	return send_frame(FRAME_TAKEN, header, 0);
+}
+
+// Returns 0 when the client is gone.
+static int write_pending_input(struct process *process)
+{
+	ssize_t count =
+	    write(process->input, pending + pending_offset, pending_length - pending_offset);
+	if (count > 0)
+		pending_offset += count;
+	int refused = count < 0 && errno != EAGAIN; // the process has closed its input
+	if (!refused && pending_offset < pending_length)
+		return 1;
+	pending_length = pending_offset = 0;
+	return confirm_input();
+}
+
+// Handles what a client may send while its command runs. Returns 0 when the client is gone.
+static int receive_while_running(struct process *process)
+{
+	int received = receive_frame();
+	if (received <= 0)
+		return received == 0;
+	unsigned int length = finish_frame();
+	switch (frame[0]) {
+	case FRAME_STDIN:
+		if (pending_length)
+			return 0; // it had to wait for us to confirm what came before
+		if (process->input < 0 || !length)
+			return confirm_input();
+		memcpy(pending, frame + FRAME_HEADER_SIZE, length);
+		pending_length = length;
+		break;
+	case FRAME_STDIN_END:
+		close_fd(&process->input);
+		break;
+	case FRAME_TERMINAL:
+		set_terminal_size(terminal.ours, frame + FRAME_HEADER_SIZE, length);
+		break;
+	case FRAME_KILL:
+		kill(-process->pid, SIGKILL);
+		break;
+	}
+	return 1;
+}
+
+// Passes input and output on until the process ends. Returns 0 when the client is gone first.
+//
+// The client is always listened to, also while the process does not take its input. Otherwise we
+// would not notice that it has left or wants the process killed.
+static int serve_process(struct process *process)
+{
+	pending_length = pending_offset = 0;
+	for (;;) {
+		struct pollfd waiting[] = {
+		    {connection, POLLIN, 0},
+		    {process->output, POLLIN, 0},
+		    {process->errors, POLLIN, 0},
+		    {process->exit_fd, POLLIN, 0},
+		    {pending_length ? process->input : -1, POLLOUT, 0},
+		};
+		poll(waiting, 5, -1);
+		if (waiting[1].revents && forward(&process->output, FRAME_STDOUT) < 0)
+			return 0;
+		if (waiting[2].revents && forward(&process->errors, FRAME_STDERR) < 0)
+			return 0;
+		if (waiting[4].revents && !write_pending_input(process))
+			return 0;
+		if (waiting[0].revents & POLLIN && !receive_while_running(process))
+			return 0;
+		if (waiting[0].revents & (POLLHUP | POLLERR))
+			return 0;
+		if (waiting[3].revents)
+			return 1;
+	}
+}
+
+// Sends what is left in the pipes. It does not wait for them to be closed, because processes that
+// the command left in the background may keep them open. Returns 0 when the client is gone.
+static int forward_rest(struct process *process)
+{
+	for (;;) {
+		int output = forward(&process->output, FRAME_STDOUT);
+		int errors = forward(&process->errors, FRAME_STDERR);
+		if (output < 0 || errors < 0)
+			return 0;
+		if (!output && !errors)
+			return 1;
+	}
+}
+
+// Runs the command that the client has described. Returns 0 when the client is gone.
+static int run_command(void)
+{
+	arguments[argument_count] = 0;
+	variables[variable_count] = 0;
+	struct command command = {
+	    .arguments = arguments,
+	    .variables = variables,
+	    .directory = directory,
+	    .terminal = terminal,
+	};
+	struct process process = start_process(&command);
+	close_fd(&terminal.theirs);
+	int code = 126;
+	unsigned char started[FRAME_HEADER_SIZE];
+	int connected = send_frame(FRAME_STARTED, started, 0);
+
+	if (process.pid > 0) {
+		int wait_status = 0;
+		connected = connected && serve_process(&process);
+		if (!connected)
+			kill(-process.pid, SIGKILL);
+		waitpid(process.pid, &wait_status, 0);
+		code = exit_code(wait_status);
+	}
+	if (connected)
+		connected = forward_rest(&process);
+
+	close_fd(&process.input);
+	close_fd(&process.output);
+	close_fd(&process.errors);
+	close_fd(&process.exit_fd);
+	while (waitpid(-1, 0, WNOHANG) > 0) {
+		// As process 1 we inherit orphans, and have to collect them when they end.
+	}
+
+	unsigned char report[FRAME_HEADER_SIZE + sizeof(code)];
+	memcpy(report + FRAME_HEADER_SIZE, &code, sizeof(code));
+	return connected && send_frame(FRAME_EXIT, report, sizeof(code));
+}
+
+// Returns 0 when the client is gone.
+static int handle_frame(void)
+{
+	unsigned int length = finish_frame();
+	switch (frame[0]) {
+	case FRAME_ARGUMENT:
+		add_string(arguments, &argument_count, COMMAND_MAX_ARGUMENTS, length);
+		break;
+	case FRAME_VARIABLE:
+		add_string(variables, &variable_count, COMMAND_MAX_VARIABLES, length);
+		break;
+	case FRAME_DIRECTORY:
+		directory = keep_string(length);
+		break;
+	case FRAME_TERMINAL:
+		if (terminal.ours < 0)
+			terminal = open_terminal();
+		set_terminal_size(terminal.ours, frame + FRAME_HEADER_SIZE, length);
+		break;
+	case FRAME_START:
+		if (argument_count && !run_command())
+			return 0;
+		forget_command();
+		break;
+	default:
+		break; // input for a command that has already ended
+	}
+	return 1;
+}
+
+void start_conversation(int new_connection)
+{
+	connection = new_connection;
+	frame_received = 0;
+	client_spoke = 0;
+	forget_command();
+}
+
+int continue_conversation(void)
+{
+	for (;;) {
+		int received = receive_frame();
+		if (received == 0)
+			return 1;
+		if (received < 0 || !handle_frame())
+			return 0;
+	}
+}
+
+int client_has_spoken(void)
+{
+	return client_spoke;
+}

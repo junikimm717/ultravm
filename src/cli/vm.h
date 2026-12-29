@@ -29,10 +29,11 @@ struct vm start_named_vm(const char *snapshot, const struct vm_options *options,
 // Prints the VM's messages, until none has come for this many milliseconds.
 void show_messages(const struct vm *vm, int patience);
 
+// A connection for run_in_guest(). Several can be used at the same time.
 // Returns -1 if there is no running VM of that name.
 int connect_to_vm(const char *name);
 
-// A direct connection to the agent, of which there can be many. protocol.h says how to use it.
+// The same, but the caller has to say what it wants, see DIRECT_ in protocol.h.
 // Returns -1 if there is no running VM of that name.
 int connect_directly(const char *name);
 

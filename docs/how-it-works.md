@@ -34,14 +34,13 @@ For users who want to know what happens behind `fvm run`, and for contributors l
 3. `fastvm` restores the state of the processors and devices, locks itself into a [sandbox](security.md), and lets the guest
    run.
 4. The guest continues exactly where the snapshot was taken. Its kernel first gets new random numbers and the current time.
-5. The agent receives the command through a direct channel, which is not the network. It runs it and sends back the output.
+5. The agent receives the command through a byte channel, which is not the network. It runs it and sends back the output.
 6. When the command is done, `fvm` ends the VM. Everything it wrote is gone.
 
-`fvm start` does the same but leaves the VM running, and `fvm exec` talks to its agent.
-
-`fvm forward` needs a line for each connection, not just one. So VMs have a second device for that, a virtio-vsock: each program
-that connects to the forwarded port gets a connection to the agent, which connects to the port inside the VM. This is no network
-either, and only the host can open such connections.
+`fvm start` does the same but leaves the VM running. Such a VM needs more than one line, because several commands can run in it at
+once. So VMs have a second device, a virtio-vsock, which provides up to 64 direct connections to the agent. This is no network
+either, and only the host can open them. Each `exec`, `push`, `pull` and `save` uses one. With `fvm forward`, so does each
+program that connects to the port, and the agent connects to the port inside the VM.
 
 ## Images and snapshots
 

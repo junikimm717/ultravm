@@ -5,7 +5,9 @@
 
 #include <linux/in.h>
 #include <linux/in6.h>
+#include <linux/prctl.h>
 
+#include "conversation.h"
 #include "process.h"
 #include "protocol.h"
 
@@ -192,6 +194,19 @@ static void list_ports(int host)
 		read(host, &unused, 1);
 }
 
+// ---- commands
+
+static void run_commands(int host)
+{
+	remember_children(); // to learn how they end
+	set_fd(host, F_SETFL, O_RDWR | O_NONBLOCK);
+	start_conversation(host);
+	while (continue_conversation()) {
+		struct pollfd waiting = {host, POLLIN, 0};
+		poll(&waiting, 1, -1);
+	}
+}
+
 // ---- the service
 
 static void serve_connection(int host)
@@ -203,6 +218,8 @@ static void serve_connection(int host)
 		forward(host);
 	else if (wanted == DIRECT_LIST)
 		list_ports(host);
+	else if (wanted == DIRECT_COMMANDS)
+		run_commands(host);
 }
 
 void start_direct_service(void)
@@ -218,7 +235,11 @@ void start_direct_service(void)
 	}
 	setsid(); // not part of any command that gets killed
 	survive_broken_pipes();
+	allow_killing_for_memory(0); // or nobody could reach the VM any more
 	forget_children();
+	// Programs that a command leaves in the background then become our children when it ends,
+	// and not those of process 1, which would only clear them away after its next command.
+	syscall(__NR_prctl, PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0);
 	for (;;) {
 		int host = syscall(__NR_accept4, listener, 0, 0, 0);
 		if (host < 0) {

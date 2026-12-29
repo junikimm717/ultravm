@@ -68,7 +68,7 @@ goes to a program or a file, this is left out.
     fvm pull job1 /work ./result                              # copy it out; ./result must not exist yet
     fvm stop job1
 
-A VM runs one `exec`, `push`, `pull` or `save` at a time; others wait. Start servers in the background (`sh -c 'server >/dev/null 2>&1 &'`).
+Commands do not wait for each other: several people, programs or AI agents can work in one VM at the same time. Start servers in the background (`sh -c 'server >/dev/null 2>&1 &'`).
 
 **Servers in a VM.** To open a web page or database that runs in a VM that stays, forward its port to your computer:
 

@@ -85,8 +85,8 @@ const char help_start[] =
 const char help_exec[] =
 	"usage: fvm exec [OPTIONS] NAME [-- COMMAND...]\n"
 	"\n"
-	"Runs a command, or else a shell, in a VM that was started with 'fvm start'. If\n"
-	"another command is running in the VM, this one waits for it to end.\n"
+	"Runs a command, or else a shell, in a VM that was started with 'fvm start'. Up\n"
+	"to 64 commands and connections can be open in a VM at the same time; more have to wait.\n"
 	"\n"
 	COMMAND_OPTIONS;
 

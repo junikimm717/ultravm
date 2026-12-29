@@ -21,12 +21,15 @@
 #define FRAME_TERMINAL 'T'
 #define TERMINAL_SIZE_BYTES 4
 #define FRAME_START 'X'
+// The next one may only be sent after FRAME_TAKEN. So the agent never has to stop listening, and
+// notices at once when the host disconnects or wants the command killed.
 #define FRAME_STDIN 'I'
 #define FRAME_STDIN_END 'i'
 #define FRAME_KILL 'K' // kill the command, but still report how it ended
 
 // From the agent.
 #define FRAME_STARTED 'S' // without payload
+#define FRAME_TAKEN 't'   // without payload: the command has taken the input, or does not want it
 #define FRAME_STDOUT 'O'
 #define FRAME_STDERR 'E'
 #define FRAME_EXIT 'Q' // the exit status in 4 bytes, little endian; 128 + N after signal N
@@ -44,6 +47,8 @@
 // The agent answers with all ports that somebody listens on, 2 bytes each, little endian, and 0 at
 // the end. The connection then stays, so that the host notices when the VM is gone.
 #define DIRECT_LIST 'L'
+// From here on, the connection works as described above. So several commands can run at once.
+#define DIRECT_COMMANDS 'C'
 
 // Limits for one command. The host checks them, because the agent ignores what goes beyond.
 #define COMMAND_MAX_ARGUMENTS 4096

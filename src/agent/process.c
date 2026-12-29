@@ -32,9 +32,24 @@ void survive_broken_pipes(void)
 	set_signal_handler(SIGPIPE, 1); // SIG_IGN
 }
 
+void allow_killing_for_memory(int allow)
+{
+	const char *score = allow ? "0" : "-1000";
+	int fd = open("/proc/self/oom_score_adj", O_WRONLY, 0);
+	if (fd >= 0) {
+		write(fd, score, strlen(score));
+		close(fd);
+	}
+}
+
 void forget_children(void)
 {
 	set_signal_handler(SIGCHLD, 1);
+}
+
+void remember_children(void)
+{
+	set_signal_handler(SIGCHLD, 0);
 }
 
 int exit_code(int wait_status)
@@ -87,7 +102,8 @@ static void __attribute__((noreturn)) become_command(const struct command *comma
 						     int output, int errors)
 {
 	set_signal_handler(SIGPIPE, 0); // SIG_DFL
-	setsid();                       // a process group of its own, so that we can kill all of it
+	allow_killing_for_memory(1);
+	setsid(); // a process group of its own, so that we can kill all of it
 	if (command->terminal.theirs >= 0)
 		adopt_terminal(command->terminal.theirs);
 	dup2(input, 0);

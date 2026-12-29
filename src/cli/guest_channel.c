@@ -32,7 +32,8 @@ struct conversation {
 	int size_changes; // of our terminal, or -1 if the command does not use it
 	double deadline;  // 0 for none
 	void (*when_started)(void);
-	bool killed; // the time limit has passed, and we have asked to kill the command
+	bool input_is_waiting; // the command has not taken what we sent last
+	bool killed;           // the time limit has passed, and we have asked to kill the command
 	size_t outgoing_length, outgoing_sent;
 	size_t incoming_length;
 	uint8_t outgoing[COMMAND_MAX_SIZE];
@@ -162,6 +163,7 @@ static void queue_input(struct conversation *c)
 	ssize_t count = read(c->input, data, sizeof(data));
 	if (count > 0) {
 		queue_frame(c, FRAME_STDIN, data, count);
+		c->input_is_waiting = true;
 	} else if (count == 0 || errno != EINTR) {
 		queue_frame(c, FRAME_STDIN_END, "", 0);
 		c->input = -1;
@@ -189,6 +191,9 @@ static int handle_frame(struct conversation *c)
 		if (c->when_started)
 			c->when_started();
 		c->when_started = NULL;
+		return STILL_RUNNING;
+	case FRAME_TAKEN:
+		c->input_is_waiting = false;
 		return STILL_RUNNING;
 	case FRAME_STDOUT:
 		return pass_on(c, c->output, payload, length);
@@ -236,11 +241,12 @@ static int converse(struct conversation *c)
 {
 	// Input is only read when everything before it has been sent, so that it does not pile up.
 	bool sending = c->outgoing_length > 0;
-	bool reading_input = !sending && !c->killed;
+	bool may_queue = !sending && !c->killed;
+	bool reading_input = may_queue && !c->input_is_waiting;
 	struct pollfd waiting[] = {
 	    {c->channel, POLLIN | (sending ? POLLOUT : 0), 0},
 	    {reading_input ? c->input : -1, POLLIN, 0},
-	    {reading_input ? c->size_changes : -1, POLLIN, 0},
+	    {may_queue ? c->size_changes : -1, POLLIN, 0},
 	};
 	int ready = poll(waiting, 3, poll_timeout(c->deadline));
 	if (ready < 0 && errno != EINTR)
@@ -278,7 +284,7 @@ int run_in_guest(int channel, const struct guest_command *command)
 	c.size_changes = command->in_terminal ? take_over_terminal() : -1;
 	c.deadline = command->deadline;
 	c.when_started = command->when_started;
-	c.killed = false;
+	c.killed = c.input_is_waiting = false;
 	c.outgoing_length = c.outgoing_sent = c.incoming_length = 0;
 
 	queue_command(&c, command);

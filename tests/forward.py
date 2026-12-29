@@ -77,9 +77,10 @@ def expect_nothing(port):
 
 
 def pids_of_agent(execute):
-    """Its main process comes first, then the one for direct connections, then its children."""
-    script = "grep -l '^Name:.agent' /proc/[0-9]*/status | grep -o '[0-9]*' | sort -n"
-    return succeeded(execute("sh", "-c", script)).stdout.split()
+    """Its main process comes first, then the one for direct connections, then its children, but
+    without the one that runs this command."""
+    script = "grep -l '^Name:.agent' /proc/[0-9]*/status | grep -o '[0-9]*' | grep -vx $PPID"
+    return sorted(succeeded(execute("sh", "-c", script)).stdout.split(), key=int)
 
 
 @check("fvm forward: data arrives unchanged, without any network")
@@ -175,7 +176,7 @@ print("done")
             # Without its service, the VM only harms itself
             succeeded(execute("sh", "-c", "kill -9 " + " ".join(pids_of_agent(execute)[1:])))
             expect(client.wait(timeout=5), 0, "status without the service")
-        expect(execute("echo", "fine").stdout, "fine")
+        expect(execute("true").returncode, 125, "status of a command without the service")
 
 
 @check("fvm forward: a client that is killed leaves no trace")

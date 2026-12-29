@@ -82,13 +82,15 @@ Some things to know:
 
 ## Direct connections
 
-`fvm forward` does not use the network. It goes through a device that only connects the host with the agent in the VM:
+`fvm forward`, and all commands for VMs from `fvm start`, do not use the network. They go through a device that only connects the
+host with the agent in the VM:
 
 - Only the host opens connections. If the VM tries to, it is refused.
 - The hypervisor does not interpret what goes over them. It limits their number (64) and what waits in each (64 KiB), and ends a
   connection that breaks the rules, without touching the others.
 - The device is there in every VM, but only those from `fvm start` have a socket on the host where clients can connect.
-- The forwarded port is on `127.0.0.1`, for everybody who is logged in to the computer. What answers there is the VM, so treat
+- Commands in the same VM are not protected from each other. For that, use a VM each.
+- A forwarded port is on `127.0.0.1`, for everybody who is logged in to the computer. What answers there is the VM, so treat
   it like an untrusted web site. Browsers do not separate `localhost` ports from each other as well as different sites: cookies
   of one are sent to all.
 

@@ -26,7 +26,8 @@ the command. Changes do not come back. To get files out, or for several steps, u
     fvm pull NAME /work/dist ./result          # ./result must not exist yet
     fvm stop NAME                              # always, also after a failure
 
-Choose a NAME that nobody else uses, such as the project's name with a number.
+Commands do not wait for each other, so you can run a long one and look around at the same time. Choose a NAME that nobody else
+uses, such as the project's name with a number.
 
 To let the user see a web page or another server that runs in the VM, tell them this command, or run it in the background:
 
