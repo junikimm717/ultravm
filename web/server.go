@@ -1,26 +1,19 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// This file answers HTTP requests: the page with its files, and the connection to a terminal.
+// This file answers HTTP requests, above all for the connection to a terminal.
 
 package main
 
 import (
 	"context"
-	"embed"
 	"io"
-	"io/fs"
 	"log"
 	"net/http"
-	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
 )
-
-//go:embed static
-var embedded embed.FS
 
 // The page may only load its own files, talk to this server, and not be shown inside of others.
 // xterm.js creates style elements, hence unsafe-inline.
@@ -47,29 +40,17 @@ func newHandler(ctx context.Context, i installation, o options, t *telemetry) *h
 	h := &handler{
 		ctx: ctx, installation: i, options: o, guests: newGuests(o.limits), telemetry: t,
 	}
-	h.mux.Handle("GET /", http.FileServerFS(pageFiles()))
+	h.mux.HandleFunc("GET /{$}", servePage)
+	h.mux.HandleFunc("GET /"+assetPrefix+"{version}/{path...}", serveAsset)
 	h.mux.HandleFunc("GET /terminal", h.serveTerminal)
 	h.mux.HandleFunc("POST /leave", h.serveLeave)
 	return h
-}
-
-// During development, changes to the page show after a reload.
-func pageFiles() fs.FS {
-	if directory, ok := repository(); ok {
-		return os.DirFS(filepath.Join(directory, "web/static"))
-	}
-	files, err := fs.Sub(embedded, "static")
-	if err != nil {
-		log.Fatal(err)
-	}
-	return files
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", contentPolicy)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("Cache-Control", "no-cache")
 	h.mux.ServeHTTP(w, r)
 }
 
