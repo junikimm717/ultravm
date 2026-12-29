@@ -10,7 +10,8 @@ usage: install.sh [OPTIONS]
 Installs fvm. Only needs root for directories that you may not write to.
 
   --prefix=DIR    install below this directory (default: ~/.local)
-  --bindir=DIR    for the commands fvm and fvm-web, which are links (default: PREFIX/bin)
+  --bindir=DIR    for the commands fvm, fvm-web and ultravm, which are links
+                  (default: PREFIX/bin)
   --libdir=DIR    for everything else, in a subdirectory fvm (default: PREFIX/lib)
   --uninstall     remove what an installation with the same directories has put there.
                   Images and settings stay
@@ -149,7 +150,7 @@ bindir=${bindir:-$prefix/bin}
 libdir=${libdir:-$prefix/lib}
 
 source=$(dirname "$(realpath "$0")")
-commands=(fvm fvm-web)
+commands=(fvm fvm-web ultravm)
 stage=${DESTDIR:+$(realpath -ms -- "$DESTDIR")}
 bin=$stage$bindir
 target=$stage$libdir/fvm

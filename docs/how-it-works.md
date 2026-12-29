@@ -12,6 +12,7 @@ For users who want to know what happens behind `fvm run`, and for contributors l
 | `fvm-agent` | A small program inside the VM that runs the commands `fvm` sends, and connects to the VM's ports for it | [`src/agent/`](../src/agent/) |
 | `vmlinux` | The Linux kernel inside the VM: version 7.3.11 with 10 patches and a reduced configuration | [`kernel/`](../kernel/) |
 | `fvm-web` | Optional: a server for [terminals in the browser](web.md). It uses `fvm` like you do | [`web/`](../web/) |
+| `ultravm` | Optional: runs [swarms of jobs](swarms.md), each with an `fvm run` of its own | [`swarm/`](../swarm/) |
 | `passt` | A separate project. Connects a VM to the internet without needing root | |
 
 "Host" means your computer, "guest" what runs inside the VM.

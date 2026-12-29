@@ -40,10 +40,10 @@ PROGRAMS := $(addprefix $(BUILD)/,fastvm fvm fvm-agent) $(IMAGE_TOOL)
 TESTS := $(BUILD)/tests
 LINT_TOOLS := $(BUILD)/lint-tools
 
-# The web server is one static program without any path of this machine in it. Its only library is
-# in web/vendor, so that building needs no network access.
+# The programs in Go are static, without any path of this machine in them. The only library of the
+# web server is in web/vendor, so that building needs no network access.
 GO_BUILD := CGO_ENABLED=0 GOTOOLCHAIN=local GOCACHE=$(abspath $(BUILD))/go-cache \
-	go build -C web -mod=vendor -trimpath -buildvcs=false -ldflags "-s -w -buildid="
+	go build -trimpath -buildvcs=false -ldflags "-s -w -buildid="
 WEB_SOURCES := $(wildcard web/*.go web/go.* web/static/* web/static/xterm/*)
 
 all: $(PROGRAMS) kernel ## build the programs and the kernel (default)
@@ -51,6 +51,8 @@ all: $(PROGRAMS) kernel ## build the programs and the kernel (default)
 kernel: $(BUILD)/vmlinux ## build only the kernel
 
 web: $(BUILD)/fvm-web ## build the web server. Needs Go
+
+swarm: $(BUILD)/ultravm ## build ultravm, which runs many jobs in VMs. Needs Go
 
 web-dev: all ## run the web server from its source; changes to the page show after a reload
 	cd web && go run .
@@ -66,6 +68,9 @@ test: all test-programs ## run the tests in real VMs. Needs /dev/kvm and passt
 
 test-crash: all ## end VMs at random moments while their disk grows. After "make test"
 	tests/crash.py
+
+test-swarm: all ## test ultravm with real VMs. Needs Go and /dev/kvm
+	cd swarm && go test -race -count=1 .
 
 test-web: all ## test the web server, also with real VMs. Needs Go and /dev/kvm
 	cd web && go test -race -count=1 . -args -real
@@ -107,7 +112,10 @@ $(BUILD)/fvm: $(CLI_SOURCES) $(wildcard src/cli/*.h) $(BUILD)/id Makefile
 	$(CC) $(CFLAGS) $(FVM_ID) -pthread $(CLI_SOURCES) $(LDFLAGS) -o $@
 
 $(BUILD)/fvm-web: $(WEB_SOURCES) Makefile | $(BUILD)
-	$(GO_BUILD) -o $(abspath $@) .
+	cd web && $(GO_BUILD) -mod=vendor -o $(abspath $@) .
+
+$(BUILD)/ultravm: $(wildcard swarm/*.go) swarm/go.mod Makefile | $(BUILD)
+	cd swarm && $(GO_BUILD) -o $(abspath $@) .
 
 $(IMAGE_TOOL): $(BUILD)/%: src/cli/% | $(BUILD)
 	cp --remove-destination $< $@
@@ -172,7 +180,7 @@ $(LINT_TOOLS)/.installed: scripts/lint-requirements.txt | $(BUILD)
 $(BUILD) $(TESTS):
 	mkdir -p $@
 
-.PHONY: all kernel web web-dev test-web test-crash \
+.PHONY: all kernel web web-dev test-web test-crash swarm test-swarm \
 	lint format test fuzz test-policy test-programs release release-check install \
 	clean help FORCE
 .DELETE_ON_ERROR:

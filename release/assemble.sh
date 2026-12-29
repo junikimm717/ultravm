@@ -17,9 +17,11 @@ for program in fastvm fvm fvm-agent; do
     strip -o "$destination/lib/$program" "$build/$program"
 done
 cp "$build/vmlinux" "$build/fvm-image" "$build"/image_* "$destination/lib/"
-if [ -e "$build/fvm-web" ]; then
-    cp "$build/fvm-web" "$destination/lib/"
-fi
+for program in fvm-web ultravm; do # not there if Go is not
+    if [ -e "$build/$program" ]; then
+        cp "$build/$program" "$destination/lib/"
+    fi
+done
 cp "$build/id" "$destination/lib/VERSION"
 cp release/install.sh "$destination/"
 

@@ -10,6 +10,7 @@ The rules that keep this repository readable. `make lint` enforces the ones a ma
 | `src/cli/` | `fvm`, the command people use, and `fvm-image`, which it calls to manage images |
 | `src/agent/` | the program inside the VM that runs commands for `fvm` |
 | `web/` | `fvm-web`, the server and page that give visitors a terminal in a VM. `web/vendor/` and `web/static/xterm/` are the code of others: never edit them |
+| `swarm/` | `ultravm`, which runs many jobs at once, each in a VM. It only uses the command `fvm` |
 | `kernel/` | the Linux configuration, and our patches to Linux |
 | `images/NAME/` | recipes for VM images |
 | `tests/` | everything that answers "does it work?" |
@@ -84,6 +85,7 @@ Check your work, but do not run everything after every change. Each line include
 | While you work | The tests of what you change: `tests/run.sh --only TEXT`, where TEXT is part of their names. `cd web && go test -run NAME .` | seconds |
 | Before a commit | `make lint`, and `make test` once | 25 s |
 | ... if you changed `web/`, or `src/agent/multiplexer.*` | `make test-web` | 15 s |
+| ... if you changed `swarm/`, or how `fvm run` works | `make test-swarm` | 5 s |
 | ... if you changed how `fastvm` handles data of the guest | `make fuzz` | 1 min |
 | ... if you changed its filters or the rules for direct connections | `make test-policy` | 1 min |
 | ... if you changed how disks grow, or our patches to ext4 | `make test-crash` | 30 s |

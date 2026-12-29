@@ -18,7 +18,8 @@ change the user's computer. This page is all that you need for that.
     fvm run -t 60 -i . -w /work IMAGE -- make test
 
 This copies the current directory into a new VM, runs one command, and throws the VM away. Output and exit status are those of
-the command. Changes do not come back. To get files out, or for several steps, use a VM that stays:
+the command. Changes do not come back. To get files out at the end, also after a failure, add `-o /work/dist=./result`; `./result`
+must not exist yet. For several steps, use a VM that stays:
 
     fvm start IMAGE NAME
     fvm push NAME . /work
@@ -38,6 +39,15 @@ To let the user see a web page or another server that runs in the VM, tell them 
     fvm forward NAME 8080                      # 127.0.0.1:8080 of the computer leads to port 8080 of the VM
 
 It works without `-n user`. End it when it is not needed any more.
+
+## Try many things at once
+
+    ultravm run --each ideas.txt --results DIR -t 300 -i . -o /work/log IMAGE -- sh -c 'make test IDEA="$ULTRAVM_INPUT"'
+    ultravm show --json DIR                    # state, exit status and seconds of each job; also while it runs
+
+This runs one job for each line of `ideas.txt`, each in a new VM. DIR must not exist yet. The output of job 7 is in `DIR/0007/out` and
+`DIR/0007/err`, its files from `-o` in `DIR/0007/files`. The exit status is 0 if all succeeded and 1 if not. Nothing has to be
+cleaned up except for DIR. To end it early: `ultravm stop DIR`. [More](swarms.md).
 
 ## Make an image
 

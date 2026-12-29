@@ -5,8 +5,10 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdbool.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -15,12 +17,33 @@
 #include "fvm.h"
 #include "host_program.h"
 
+// ultravm keeps this file in each directory with results, see swarm/swarm.go.
+#define SWARM_MARK "ultravm.lock"
+
+static bool has_file(const char *directory, const char *name)
+{
+	char path[PATH_MAX];
+	snprintf(path, sizeof(path), "%s/%s", directory, name);
+	return !access(path, F_OK);
+}
+
 int push_directory(int channel, const struct guest_command *settings, const char *host_directory,
 		   const char *guest_directory)
 {
-	// Images of the project are big, and useless in a VM
-	char *pack[] = {"tar", "-C", (char *)host_directory, "--exclude=./.fvm", "-cf", "-",
-			".",   NULL};
+	// Images of the project are big, and useless in a VM. So are results of swarms, and they
+	// may be changing right now.
+	bool are_results = has_file(host_directory, SWARM_MARK); // then somebody does want them
+	char *pack[] = {
+	    "tar",
+	    "-C",
+	    (char *)host_directory,
+	    "--exclude=./.fvm",
+	    are_results ? "--exclude=./.fvm" : "--exclude-tag-all=" SWARM_MARK,
+	    "-cf",
+	    "-",
+	    ".",
+	    NULL,
+	};
 	char *unpack[] = {
 	    "sh",
 	    "-c",

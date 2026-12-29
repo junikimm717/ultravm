@@ -1,6 +1,7 @@
 # Running many VMs at once
 
 For people who start VMs by the dozen or by the thousand, for example for a group of AI agents that each try something out.
+If they are independent jobs, [`ultravm`](swarms.md) starts them for you and collects the results.
 
 ## What one computer can do
 
@@ -53,7 +54,7 @@ Good to know:
   no limits are not counted.
 - Not counted are the few MB that each VM needs besides its own memory, the internet connection (`-n user`), and VMs that
   prepare an image.
-- The limits are for one user on one computer. Nothing here spreads VMs over several computers.
+- The limits are for one user on one computer. Neither `fvm` nor `ultravm` spreads VMs over several computers.
 
 ## How it works
 

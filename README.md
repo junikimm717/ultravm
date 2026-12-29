@@ -7,6 +7,7 @@ or your system.
 
     fvm run dev -- gcc --version                              # one command in a fresh VM
     fvm run -i ./project -w /work -t 60 dev -- make test      # with a copy of ./project in /work, for at most 60 s
+    fvm run -o /tmp/out=./result dev -- sh -c '...'           # copies /tmp/out out of the VM at the end
     fvm run -n user dev -- curl -sI https://example.com       # with internet access; there is none by default
     fvm start dev job1                                        # a VM that stays, named job1
     fvm exec job1 -- uname -a                                 # run something in it, as often as you like
@@ -30,7 +31,7 @@ From a release archive, into `~/.local` and without root:
     tar xf fvm-0.1.0-x86_64.tar.zst
     fvm-0.1.0-x86_64/install.sh
 
-Or [from source](docs/building.md): `make && make install`. To install somewhere else, for example for all users of the computer:
+Or [from source](docs/building.md): `make all swarm && make install` (`swarm` builds `ultravm`, and needs Go). To install somewhere else, for example for all users of the computer:
 
     sudo fvm-0.1.0-x86_64/install.sh --prefix=/usr/local
 
@@ -92,6 +93,13 @@ give them at each start.
 The disk grows by itself when the VM needs more, whatever the `size` in the image's recipe. What the VM deletes, you get back when
 it is stopped. The last tenth of your disk, or 10 GB of a big one, is not touched. For code that you do not trust, set a limit at
 each start: `fvm start -q 20000 box` lets the disk become 20000 MiB at most.
+
+**Many jobs at once.** `ultravm` runs a swarm: each job gets its own new VM, and all results end up in one directory.
+
+    ultravm run --count 100 --results tries -t 60 -i . dev -- ./try.sh {}
+    ultravm show tries                                        # how many succeeded, and what went wrong with the others
+
+If you stop it, no VM stays behind, and `ultravm resume tries` runs the rest. [More about swarms](docs/swarms.md).
 
 **Many VMs at once.** Start as many as you like, for example for a group of AI agents. So that they do not use up your
 computer's memory, set a limit once. It holds for all your VMs together, and further ones wait in line:
@@ -163,6 +171,7 @@ has to read from disk. On the laptop's SSD, `fvm run dev -- true` then takes 42 
 - [Web terminal](docs/web.md): give others a VM in their browser
 - [Images](docs/images.md): write, build, share
 - [For AI agents](docs/agents.md): the short version, to point an agent to
+- [Swarms](docs/swarms.md): run many jobs, each in its own VM, and collect the results
 - [Many VMs at once](docs/many-vms.md): what a computer can take, and how to set limits
 - [Security](docs/security.md), [performance](docs/performance.md)
 - [Using the hypervisor directly](docs/hypervisor.md), for example to take a snapshot of your own program

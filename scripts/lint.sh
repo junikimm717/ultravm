@@ -51,7 +51,7 @@ if [ "$fix" = --fix ]; then
     "${ruff[@]}" format "${ruff_options[@]}" "${python_files[@]}"
     "${shfmt[@]}" -w "${shell_files[@]}"
     if command -v gofmt >/dev/null; then
-        gofmt -w web/*.go
+        gofmt -w web/*.go swarm/*.go
     fi
     exit
 fi
@@ -64,10 +64,12 @@ check shellcheck "$tools/shellcheck" "${shell_files[@]}"
 if command -v go >/dev/null; then
     # gofmt lists the files that it would change, but always succeeds
     # shellcheck disable=SC2016 # the variables are for the inner shell
-    check gofmt bash -c 'changed=$(gofmt -l web/*.go); echo -n "$changed"; [ -z "$changed" ]'
+    check gofmt bash -c 'changed=$(gofmt -l web/*.go swarm/*.go)
+        echo -n "$changed"; [ -z "$changed" ]'
     check "go vet" go vet -C web -mod=vendor .
+    check "go vet" go vet -C swarm .
 else
-    echo "== Go is not installed, so web/ is only partly checked"
+    echo "== Go is not installed, so web/ and swarm/ are only partly checked"
 fi
 check "layout and licences" python3 scripts/check-layout.py
 

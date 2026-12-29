@@ -6,6 +6,7 @@ For people who build from source, or publish a release.
 
     make                  # builds everything into build/, with your compiler; use it as build/fvm
     make web              # also builds the web server, which needs Go 1.24 or newer
+    make swarm            # also builds ultravm, which needs Go as well
     make install          # installs it for your user, in ~/.local
     make test             # runs real VMs, takes about 20 seconds
     make clean
@@ -20,8 +21,8 @@ need `/dev/kvm`, `passt` and internet access. `make help` lists all targets.
     make install PREFIX=/usr DESTDIR=./package      # for a package: ./package/usr/bin and so on
     make uninstall PREFIX=/opt/fvm                  # with the same directories as before
 
-You can move an installation later, as long as `bin` and `lib` stay together. For directories that need root, run `make` and
-`make web` first as yourself. The `install.sh` of a release takes the same as options, such as `--prefix=/opt/fvm`.
+You can move an installation later, as long as `bin` and `lib` stay together. For directories that need root, run `make`,
+`make web` and `make swarm` first as yourself. The `install.sh` of a release takes the same as options, such as `--prefix=/opt/fvm`.
 
 ## For others
 

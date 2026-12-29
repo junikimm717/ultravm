@@ -40,6 +40,7 @@ struct options {
 	struct vm_options vm;
 	struct guest_command command;
 	const char *upload; // a directory to copy into the VM first
+	char *download;     // what to copy out of the VM at the end, as VM_DIR=HOST_DIR
 	double time_limit;  // in seconds, 0 for none
 	bool keep;          // the disk, when the VM is stopped
 	bool has_write_budget;
@@ -115,12 +116,38 @@ static void choose_command(struct options *options, char **arguments)
 	options->command.arguments = command;
 }
 
+// Splits VM_DIR=HOST_DIR. Checks what it can before the work is done and would be lost.
+static char *split_download(char *text)
+{
+	char *host_directory = text ? strrchr(text, '=') : NULL;
+	if (!text)
+		return NULL;
+	if (!host_directory || host_directory == text || !host_directory[1])
+		die("-o needs a directory in the VM and one here, such as /work/out=./result");
+	*host_directory++ = '\0';
+	if (!access(host_directory, F_OK))
+		die("%s already exists, but -o needs a new directory", host_directory);
+	return host_directory;
+}
+
+// Also after a failure: then the files may say why. Returns the status for both together.
+static int download(int channel, struct options *options, const char *host_directory, int status)
+{
+	options->command.deadline = deadline_after(options->time_limit);
+	options->command.when_started = NULL;
+	int copied = pull_directory(channel, &options->command, options->download, host_directory);
+	if (copied)
+		fprintf(stderr, "fvm: could not copy all of %s out of the VM\n", options->download);
+	return status || !copied ? status : EXIT_FVM_FAILED;
+}
+
 static int run(struct options *options, char **arguments)
 {
 	if (options->keep)
 		die("run always throws the VM away; use fvm start --keep");
 	choose_command(options, arguments);
 	options->command.when_started = launch_is_done;
+	const char *host_directory = split_download(options->download);
 	const char *snapshot = find_snapshot(arguments[0]);
 	int channel, status = 0;
 	struct vm vm = start_private_vm(snapshot, &options->vm, &channel);
@@ -133,14 +160,21 @@ static int run(struct options *options, char **arguments)
 			options->command.directory = DEFAULT_UPLOAD_DIRECTORY;
 		status = push_directory(channel, &options->command, options->upload,
 					options->command.directory);
+		if (status == EXIT_FVM_FAILED)
+			fprintf(stderr, "fvm: could not copy %s into the VM\n", options->upload);
 	}
-	if (status == 0)
+	bool is_ready = status == 0;
+	if (is_ready)
 		status = run_in_guest(channel, &options->command);
+	// Or the command itself has ended with this
+	bool has_failed = is_ready && status == EXIT_FVM_FAILED;
+	if (host_directory)
+		status = download(channel, options, host_directory, status);
 
 	show_messages(&vm, status == EXIT_FVM_FAILED ? LAST_MESSAGE_WAIT : 0);
 	// We do not wait for the VM to be gone: that takes the kernel tens of milliseconds.
 	kill(vm.pid, SIGKILL);
-	if (status == EXIT_FVM_FAILED)
+	if (has_failed)
 		fprintf(stderr, "fvm: the VM ended before the command did\n");
 	return status;
 }
@@ -178,6 +212,8 @@ static int start(struct options *options, char **arguments)
 	const char *name = arguments[1] ? arguments[1] : arguments[0];
 	if (options->upload)
 		die("start has no option -i; use fvm push after it");
+	if (options->download)
+		die("start has no option -o; use fvm pull later");
 	if (options->command.in_terminal)
 		die("start has no option -T; use fvm exec -T after it");
 	const char *snapshot = choose_snapshot(options, image, name);
@@ -335,7 +371,8 @@ static char **parse_options(const struct subcommand *subcommand, struct options 
 	int option;
 	optind = 2;
 	// The + stops at the first argument that is not an option: the rest is for the command.
-	while ((option = getopt_long(argc, argv, "+n:t:Tw:e:q:i:W:vh", long_options, NULL)) != -1) {
+	while ((option = getopt_long(argc, argv, "+n:t:Tw:e:q:i:o:W:vh", long_options, NULL)) !=
+	       -1) {
 		switch (option) {
 		case 'n':
 			options->vm.network = optarg;
@@ -358,6 +395,9 @@ static char **parse_options(const struct subcommand *subcommand, struct options 
 			break;
 		case 'i':
 			options->upload = optarg;
+			break;
+		case 'o':
+			options->download = optarg;
 			break;
 		case 'W':
 			options->vm.patience = parse_seconds(option, optarg);

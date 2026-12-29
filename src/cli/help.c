@@ -78,6 +78,9 @@ const char help_run[] =
 	COMMAND_OPTIONS
 	"  -i HOST_DIR    first copy the contents of this directory into the VM, to the directory\n"
 	"                 given with -w (default: /work)\n"
+	"  -o VM_DIR=HOST_DIR\n"
+	"                 when the command has ended, also with a failure, copy the contents of\n"
+	"                 VM_DIR to HOST_DIR, which must not exist yet. Has the time of -t again\n"
 	VM_OPTIONS;
 
 const char help_start[] =
