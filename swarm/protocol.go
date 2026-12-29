@@ -94,6 +94,7 @@ type workerAPI interface {
 	putInput(ctx context.Context, boot string, offset int64, data []byte) error
 	// readResult returns up to chunkSize bytes.
 	readResult(ctx context.Context, boot string, a attempt, offset int64) ([]byte, error)
-	// end makes the worker stop everything and forget the swarm.
+	// end makes the worker stop everything and forget the swarm. Without an error, nothing is
+	// running there any more.
 	end(ctx context.Context, boot string, epoch int64) error
 }

@@ -108,10 +108,22 @@ How this works is described in [`swarm/protocol.go`](../swarm/protocol.go). It i
 
 - `make test-swarm` runs a thousand simulated swarms in which messages get lost, come twice or minutes late, machines and
   coordinators crash, and clocks disagree. Then it runs a real one on 6 pretended machines on your computer, while it
-  kills processes and cuts connections. [`tests/swarm_mutants.py`](../tests/swarm_mutants.py) breaks 14 rules, one at a time, to see that
+  kills processes and cuts connections. [`tests/swarm_mutants.py`](../tests/swarm_mutants.py) breaks 16 rules, one at a time, to see that
   the simulation notices.
-- On two real machines, only a short try was made, in which the connection was cut once.
-  Nobody has used it with more than 6 machines yet.
+- On 10 small rented machines (AWS `c8i.large` with 2 processor threads, in two data centres, coordinated by a laptop at home) it ran
+  6000 jobs. Within 4 minutes, there were 136 faults: connections cut, blocked in one direction or losing packets, workers and VMs
+  killed, machines reset without warning. The coordinator was killed 8 times, and one machine deleted for good. Each job
+  ended exactly once, with the right result. The logs of the machines, whose clocks agreed to within 0.01 ms, show that no job ever
+  ran on two of them at once. The smallest pause between two was 0.5 s. This is not a part of the automatic tests.
+
+Without faults, these 10 machines did 1000 jobs that do nothing in 3.5 s. A single VM took 27 ms there. Nobody has used more than 10
+machines yet.
+
+### On rented machines
+
+`fvm` needs `/dev/kvm`, which most rented machines do not have, because they are VMs themselves. At AWS, some types with Intel
+processors have it, such as `c8i`, if you start them with the CPU option `NestedVirtualization=enabled`. There, a processor sometimes refuses to run
+any VM for up to 0.15 s. `fastvm` then waits and tries again, for at least 2 seconds.
 
 ## Before you trust it
 

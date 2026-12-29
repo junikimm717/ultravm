@@ -18,7 +18,11 @@ import (
 	"time"
 )
 
-const watchInterval = 50 * time.Millisecond
+const (
+	watchInterval = 50 * time.Millisecond
+	machineChecks = 3 // before we say that this machine cannot run VMs
+	checkPause    = time.Second
+)
 
 // executor is what a worker does with jobs. Tests have another one that needs no VMs.
 type executor interface {
@@ -339,9 +343,18 @@ func (w *worker) run(ctx context.Context, a attempt) (attemptStatus, bool) {
 }
 
 func (w *worker) checkMachine(ctx context.Context) {
-	err := w.executor.check(ctx, w.plan)
-	if err == nil || ctx.Err() != nil {
-		return
+	var err error
+	for try := range machineChecks {
+		if try > 0 {
+			select {
+			case <-time.After(checkPause):
+			case <-ctx.Done():
+			}
+		}
+		err = w.executor.check(ctx, w.plan)
+		if err == nil || ctx.Err() != nil {
+			return
+		}
 	}
 	w.mutex.Lock()
 	defer w.mutex.Unlock()
@@ -394,6 +407,14 @@ func (w *worker) readResult(_ context.Context, boot string, a attempt,
 }
 
 func (w *worker) end(_ context.Context, boot string, epoch int64) error {
+	if err := w.finishFor(boot, epoch); err != nil {
+		return err
+	}
+	w.waitUntilIdle() // our reply means that nothing is running any more
+	return nil
+}
+
+func (w *worker) finishFor(boot string, epoch int64) error {
 	w.mutex.Lock()
 	defer w.mutex.Unlock()
 	if boot != w.boot {

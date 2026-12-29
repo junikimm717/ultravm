@@ -95,7 +95,7 @@ func (c *cluster) takeOver(events []event, isWanted func(jobState) bool) {
 			continue
 		}
 		m := c.machineNamed(e.Machine)
-		m.assigned[attempt{e.Job, e.Attempt}] = true
+		m.assigned[attempt{e.Job, e.Attempt}] = e.Boot
 		m.boot, m.lastEcho = e.Boot, now
 		p.machine = m
 	}
@@ -128,7 +128,7 @@ func (c *cluster) assign(m *machine, echoTime time.Time) ([]attempt, error) {
 		p := c.jobs[j]
 		p.number++
 		p.machine = m
-		m.assigned[attempt{j, p.number}] = true
+		m.assigned[attempt{j, p.number}] = m.boot
 		started = append(started, event{Job: j, Input: c.swarm.input(j), State: running,
 			Machine: m.name, Boot: m.boot, Attempt: p.number})
 	}
@@ -140,9 +140,8 @@ func (c *cluster) assign(m *machine, echoTime time.Time) ([]attempt, error) {
 	return m.attemptsLocked(), nil
 }
 
-// releaseLocked takes all jobs from a machine on which they certainly do not run any more.
-func (c *cluster) releaseLocked(m *machine, reason string) {
-	attempts := m.attemptsLocked()
+// releaseLocked takes jobs from a machine on which they certainly do not run any more.
+func (c *cluster) releaseLocked(m *machine, attempts []attempt, reason string) {
 	for i := len(attempts) - 1; i >= 0; i-- { // the first one shall be the first again
 		a := attempts[i]
 		delete(m.assigned, a)
@@ -204,14 +203,14 @@ func (c *cluster) writeResults() error {
 func (c *cluster) isAssigned(m *machine, a attempt) bool {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
-	return m.assigned[a]
+	return m.hasLocked(a)
 }
 
 // commit makes the result of an attempt that of the job. `unpacked` is a directory with its files.
 func (c *cluster) commit(m *machine, a attempt, result event, unpacked string) error {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
-	if !m.assigned[a] {
+	if !m.hasLocked(a) {
 		return errGone // too late: somebody else has the job now
 	}
 	result.Job, result.Input, result.Machine = a.Job, c.swarm.input(a.Job), m.name
@@ -264,7 +263,7 @@ func (c *cluster) checkLeases(now time.Time) {
 	defer c.mutex.Unlock()
 	for _, m := range c.machines {
 		if len(m.assigned) > 0 && now.After(m.lastEcho.Add(c.lease+c.reserve())) {
-			c.releaseLocked(m, "no contact")
+			c.releaseLocked(m, m.attemptsLocked(), "no contact")
 		}
 	}
 	if c.giveUp > 0 && now.After(c.lastContact.Add(c.giveUp)) {

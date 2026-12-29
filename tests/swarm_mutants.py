@@ -73,7 +73,7 @@ MUTANTS = [
     (
         "coordinator accepts results from who has lost the job",
         "cluster.go",
-        "if !m.assigned[a] {",
+        "if !m.hasLocked(a) {",
         "if c.jobs[a.Job].isOver {",
     ),
     (
@@ -97,8 +97,20 @@ MUTANTS = [
     (
         "jobs of a worker that was started again are forgotten",
         "machine.go",
-        's.releaseLocked(m, "the worker was started again")',
-        "m.assigned = map[attempt]bool{}",
+        's.releaseLocked(m, fromOtherBoots, "the worker was started again")',
+        "for _, a := range fromOtherBoots { delete(m.assigned, a) }",
+    ),
+    (
+        "jobs that run since the crash of a worker are given out as well",
+        "machine.go",
+        "return m.assigned[a] == reply.Boot",
+        "return m.boot == reply.Boot",
+    ),
+    (
+        "a worker says that it has ended when its VMs have",
+        "worker.go",
+        "	w.waitUntilIdle() // our",
+        "	// our",
     ),
 ]
 

@@ -35,7 +35,7 @@ type machine struct {
 	complaints lastWords
 
 	// The rest belongs to the mutex of the cluster
-	assigned     map[attempt]bool
+	assigned     map[attempt]string // to which boot. After a crash, there may be several
 	boot         string
 	places       int
 	ready        bool
@@ -47,7 +47,7 @@ type machine struct {
 }
 
 func newMachine(name string, connect func() workerAPI) *machine {
-	return &machine{name: name, connect: connect, assigned: map[attempt]bool{},
+	return &machine{name: name, connect: connect, assigned: map[attempt]string{},
 		lastDuration: shortJob}
 }
 
@@ -57,6 +57,11 @@ func (m *machine) canTakeMoreLocked() bool {
 		limit *= 3
 	}
 	return m.ready && m.problem == "" && len(m.assigned) < limit
+}
+
+func (m *machine) hasLocked(a attempt) bool {
+	_, ok := m.assigned[a]
+	return ok
 }
 
 func (m *machine) attemptsLocked() []attempt {
@@ -107,13 +112,23 @@ func (c *cluster) serve(ctx context.Context, m *machine) {
 		}
 		pause = min(2*pause, longestPause)
 	}
+	c.endWorker(ctx, m, api)
+}
+
+func (c *cluster) endWorker(ctx context.Context, m *machine, api workerAPI) {
 	c.mutex.Lock()
 	boot := m.boot
 	c.mutex.Unlock()
-	// Otherwise it stops by itself when its lease ends
 	ending, cancel := context.WithTimeout(context.WithoutCancel(ctx), endTimeout)
 	defer cancel()
-	api.end(ending, boot, c.epoch)
+	if api.end(ending, boot, c.epoch) != nil {
+		return // it stops by itself when its lease ends
+	}
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	if m.problem != "" { // others can have its jobs right away
+		c.releaseLocked(m, m.attemptsLocked(), "gets no more jobs")
+	}
 }
 
 func (c *cluster) exclude(m *machine, err error) {
@@ -207,10 +222,11 @@ func (s *session) meet(reply helloReply) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	m := s.machine
+	fromOtherBoots := slices.DeleteFunc(m.attemptsLocked(), func(a attempt) bool {
+		return m.assigned[a] == reply.Boot
+	})
+	s.releaseLocked(m, fromOtherBoots, "the worker was started again")
 	if m.boot != reply.Boot {
-		if m.boot != "" {
-			s.releaseLocked(m, "the worker was started again")
-		}
 		m.boot, m.ready = reply.Boot, false
 	}
 	m.places = reply.Processor
@@ -293,7 +309,7 @@ func (s *session) handle(ctx context.Context, reply syncReply) error {
 	s.ready = reply.Ready
 	var toFetch []attemptStatus
 	for _, status := range reply.Attempts {
-		if status.Done && s.machine.assigned[status.attempt] && !s.known[status.attempt] {
+		if status.Done && s.machine.hasLocked(status.attempt) && !s.known[status.attempt] {
 			s.known[status.attempt] = true
 			toFetch = append(toFetch, status)
 		}
