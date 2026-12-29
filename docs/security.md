@@ -1,0 +1,100 @@
+# Security
+
+For people deciding whether to trust this with hostile code, and for contributors changing `src/vmm/`.
+
+## What we assume
+
+The attacker controls everything inside the VM, including its kernel. The goal is that this gives them nothing on the host:
+no files, no other processes, no network beyond what you allowed.
+
+Trusted are the host's Linux with KVM, `passt`, the guest kernel file, and **snapshots and images**. A snapshot names the
+files to open as disks. Images are prepared by programs on the host (`e2fsck`, `debugfs`) that have to read their file
+system. So only import images from people you trust, and pass the checksum to `fvm image import`.
+
+There has been no independent review, and everything was tested on two computers with AMD processors, not on Intel.
+
+## The layers
+
+1. **The virtual machine.** Guest code runs in the processor's virtualization mode and only sees the memory it was given.
+   It cannot run virtual machines of its own, which keeps it away from a large and complicated part of KVM.
+2. **Few devices.** The hypervisor, `fastvm`, has a console, disks, and optionally a network card and a channel to `fvm`.
+   Everything the guest writes there is copied once and checked before use.
+3. **A sandbox around the hypervisor.** This is for the case that an attacker finds a bug in `fastvm` and takes it over.
+4. **The client.** `fvm` accepts output and an exit status from the guest, nothing else.
+
+### The sandbox
+
+It is set up after `fastvm` has opened its files and before the guest runs its first instruction. If any step fails, the VM
+does not start. It costs about 0.7 ms.
+
+| Step | Effect |
+|---|---|
+| Close files | Only the VM's own devices stay open, whatever the parent process left open |
+| New, empty namespaces | No files, no network interfaces, and nothing of the host's to see or talk to |
+| Drop all privileges | No capabilities, and no way to gain any |
+| Landlock | A second lock on files and network, by another part of the kernel, where the host supports it |
+| System call filter | Only the calls needed to run the VM: 10 without devices, about 20 with everything on. Any other call ends the process at once |
+| No core dumps | A crash does not write the guest's memory to disk |
+
+**What an attacker who has taken over `fastvm` can still do:** use up memory and CPU time, and use the VM's network
+connection without the rules below, because those are applied by `fastvm` itself. With `-n user` that means your local
+network and this computer's addresses, except for `127.0.0.1`. Without `-n` there is no connection to use.
+
+There is no process ID namespace, so process IDs of the host are not hidden, but sending signals and debugging are blocked.
+
+Some hosts forbid programs without root to create namespaces, and the VM will not start. If you cannot change that, set
+`FVM_SANDBOX=no-userns`. This leaves out the namespaces and insists on Landlock instead. `FVM_SANDBOX=off` turns off the
+whole sandbox. Do not use that with untrusted code.
+
+`passt` runs outside of this sandbox, as your user, in one of its own.
+
+## Network
+
+Without `-n`, the VM is not connected to anything. With `-n user` it can reach public IPv4 addresses, and look up names. The
+hypervisor inspects each packet before handing it to `passt`, and drops:
+
+- new connections to private, local and multicast addresses (`10.x`, `192.168.x`, `127.x`, `169.254.x` and so on). This
+  includes the addresses where cloud providers offer credentials
+- new connections to any address of the host, also public ones
+- IPv6, and everything else that is not IPv4
+
+Some things to know:
+
+- The host's addresses are read when the VM starts. A public address the host gets later is not blocked.
+- If a router connects your network to the internet, its public address counts as public. Some routers let computers inside
+  reach forwarded ports, or their own settings page, through that address. The guest could do that as well.
+- Name lookups are answered by the host's name server. The guest can therefore look up names that only exist in your
+  network, although it cannot connect to them, and it can leak data through lookups. `dns=off` turns them off.
+- Ports forwarded with `fwd=` are only reachable from the host itself, unless you give another address.
+- `lan` turns off the address rules and allows IPv6; the host's own `127.0.0.1` stays closed unless you add `host-loopback`.
+- The other kinds of network, `tap:`, `unix:` and `fd:`, are **not** filtered.
+
+## Files
+
+- Changes to the disk are private to the VM and kept in host memory, up to a budget (`-q`, 4096 MiB). Beyond it, the guest
+  gets I/O errors.
+- `pull` receives an archive that the guest made, and unpacks it with the host's `tar`, always into a new directory. The
+  content can still be hostile: symbolic links that point elsewhere, build scripts, git hooks.
+- `pull` has no size limit, so a guest can fill your disk with it. `-t` limits how long it takes.
+- Snapshots contain all of the guest's memory. Only your user can read them.
+
+## How it is tested
+
+| What | How | Command |
+|---|---|---|
+| Hostile guest | Generated input drives all device registers, queues and memory, and hostile network data comes from the other side, while tools watch for memory errors. In one mode a second processor changes the data at the same time | `make fuzz` |
+| Would that find bugs? | 17 known bugs are planted one at a time, to see whether the fuzzer finds them | [`tests/fuzz/mutants.py`](../tests/fuzz/mutants.py) |
+| System call filter | The real filter is evaluated for every 32-bit call number and every device command (ioctl) | `make test-policy` |
+| Network rules | The real check runs for every IPv4 address, and for crafted packets. 7 weakened versions of the rules must be noticed | `make test-policy` |
+| Hypervisor taken over | A special build of `fastvm` tries 16 forbidden things, such as opening a file or starting a program, from two different threads. Each must end the process. With the system call filter off, the other layers have to stop a selection of them | `make test` and [`tests/sandbox/`](../tests/sandbox/) |
+| Nothing runs before the sandbox | Threads must do nothing until `fastvm` releases them, which it does right after switching on the system call filter. The test covers the waiting, not the order in `main.c` | `make test` |
+| Clients that crash | `fvm` is killed in the middle of transfers; the next command must not be affected | `make test` |
+| Copies of a VM | Many are started from one snapshot; their random numbers must all differ | `make test` |
+
+## Known limits
+
+- **KVM bugs and leaks through the processor's caches** are not covered by any of these layers.
+- **Exit statuses are claims by the guest.** A command can itself end with 124 or 125, or with 0 after a failure.
+- **No limit on CPU time, network traffic or the number of VMs.** Use the host's tools, such as cgroups, if you need one.
+- **Output is passed on unchanged.** Do not send untrusted output straight to a terminal: it can contain control codes.
+- **Data the guest can see can leave** if it has any network access.

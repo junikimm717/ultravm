@@ -1,0 +1,110 @@
+# fvm: throw-away Linux virtual machines in milliseconds
+
+`fvm` runs commands in small virtual machines (VMs) that are ready in about 5 ms and are thrown away afterwards. They are
+this fast because they do not boot: each one continues from a saved, already running VM (a snapshot). It is made for running
+code you do not trust, for example letting an AI model build and test a project without access to your files, your network
+or your system.
+
+    fvm run dev -- gcc --version                              # one command in a fresh VM
+    fvm run -i ./project -w /work -t 60 dev -- make test      # with a copy of ./project in /work, for at most 60 s
+    fvm run -n user dev -- curl -sI https://example.com       # with internet access; there is none by default
+    fvm start dev job1                                        # a VM that stays, named job1
+    fvm exec job1 -- uname -a                                 # run something in it, as often as you like
+    fvm stop job1                                             # and throw it away
+
+`dev` is the name of an image: a disk with Debian, compilers, Python and Node.js.
+
+## Install
+
+You need:
+
+- Linux on an x86-64 processor, and access to `/dev/kvm`, the kernel's interface for virtual machines. If you lack access,
+  `sudo usermod -aG kvm $USER` and a new login usually help
+- [`passt`](https://passt.top), new enough that `passt --help` lists `--dns-host`, for internet access and for building images
+- `python3`, `zstd` and the ext4 tools (`e2fsprogs`), for managing images
+
+From a release archive, into `~/.local` and without root:
+
+    tar xf fvm-0.1.0-x86_64.tar.zst
+    fvm-0.1.0-x86_64/install.sh
+
+Or [from source](docs/building.md): `make && make install`. To uninstall: `rm -r ~/.local/lib/fvm ~/.local/bin/fvm`, and
+`~/.local/share/fvm` for the images.
+
+Then get an image. Either build the one that is included (in the directory you unpacked), which downloads Debian packages and takes a minute or more, or
+import a file that somebody you trust gave you:
+
+    fvm image build dev images/dev
+    fvm image import dev dev.fvmimg SHA256                    # SHA256: the checksum that came with the file
+
+## Everyday use
+
+**One command.** `fvm run` passes input, output and the exit status through, as if the command ran locally. Two exit
+statuses are special: 124 means the time limit was reached, 125 that the VM failed (but a command can also return these itself). Every run starts from the same state.
+
+**A VM that stays.** Files and background processes are kept until `fvm stop`. `fvm ls` lists running VMs.
+
+    fvm start -n user dev job1
+    fvm push job1 ./project /work                             # copy a directory in
+    fvm exec -w /work -t 120 job1 -- npm install
+    fvm pull job1 /work ./result                              # copy it out; ./result must not exist yet
+    fvm stop job1
+
+A VM runs one `exec`, `push` or `pull` at a time. Start servers in the background (`sh -c 'server >/dev/null 2>&1 &'`).
+
+**Network.** `-n user` gives access to the internet, but not to your computer or local network. To reach a server in the VM
+from your computer, forward a port: `-n user,fwd=8080:80` makes port 80 of the VM available on `127.0.0.1:8080`.
+
+**Your own image.** Write a directory with a `recipe` and a `setup.sh` that installs what you need, then run
+`fvm image build NAME DIRECTORY`. See [images](docs/images.md).
+
+`fvm` without arguments lists all options.
+
+## What untrusted code can and cannot do
+
+| | |
+|---|---|
+| Files | It sees the image and what you copy in. Its changes are lost when the VM ends, unless you `pull` them, which has no size limit |
+| Network | None. With `-n user`: public IPv4 addresses and name lookups, but not your computer or private networks |
+| Memory and CPUs | What the image specifies; 4 GB and 4 CPUs for `dev` |
+| Disk writes | 4 GB by default (`-q MIB`), kept in your computer's memory. So a `dev` VM can take up to 8 GB of it in total. After that, writes fail |
+| Time | Unlimited, unless you set `-t SECONDS` for a command |
+
+What this does **not** protect you from:
+
+- **Bugs in KVM or the processor.** The VM is separated from your system by KVM, a part of Linux, and by a sandbox around
+  the program that runs the VM. A bug in KVM itself gets past both.
+- **Mistakes in this project.** It is a prototype that nobody independent has reviewed. It was tested on two computers with
+  AMD processors, and never on Intel.
+- **Leaks through the internet.** Code with `-n user` can send away everything it sees, including the project you copied in.
+- **What you take out.** Files from `pull` are as untrusted as the code: look before you run a build script or open the
+  directory in an editor or git. The same goes for output, which can contain control codes for your terminal.
+- **Heavy use.** CPU time, network traffic and the number of VMs are not limited.
+
+[Security](docs/security.md) explains the layers and how they are tested.
+
+## How fast
+
+Median times on a desktop with a Ryzen 5 3600:
+
+| | |
+|---|---|
+| Start a VM with a minimal Linux (Alpine) from a snapshot | 4.0 ms |
+| Start a VM with Debian, Python and numpy already loaded | 4.6 ms (238 ms without a snapshot) |
+| `fvm run dev -- true`, everything included | 10.6 ms |
+| `fvm exec` in a running VM | 1.1 ms |
+| Boot Linux normally, without a snapshot | 45.9 ms |
+
+On a laptop with a Ryzen AI 9 HX 370, 100 VMs started at once from the numpy snapshot were ready in 77 ms and used about
+2.5 MB of memory each, because they share what they do not change. [Performance](docs/performance.md) has the details.
+
+## More
+
+- [How it works](docs/how-it-works.md), including what the VM lacks compared to a real computer
+- [Images](docs/images.md): write, build, share
+- [Security](docs/security.md), [performance](docs/performance.md)
+- [Using the hypervisor directly](docs/hypervisor.md), for example to take a snapshot of your own program
+- [Building and releasing](docs/building.md)
+- [Contributing](CONTRIBUTING.md)
+
+The licence is [GPL-2.0-only](LICENSE), except for the parts of Linux it builds on, which keep theirs.

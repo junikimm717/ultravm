@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Tests the output of the Build workflow in real VMs. Needs a runner with /dev/kvm.
+name: Test
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Run ID of the Build workflow to test (empty for the latest successful one)
+        type: string
+        default: ''
+      fuzz_seconds:
+        description: Also fuzz the device code for this many seconds (0 for not at all)
+        type: string
+        default: '0'
+      runner:
+        description: Runner label (for example a self-hosted one)
+        type: string
+        default: ubuntu-24.04
+permissions:
+  contents: read
+  actions: read
+jobs:
+  vm:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare the runner
+        run: scripts/ci/setup-kvm.sh
+      - name: Fetch the build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.build_run }}
+        run: scripts/ci/fetch-build.sh "$RUN"
+      - name: Build the test programs
+        run: make test-programs
+      - name: Test
+        run: tests/run.sh build/ci/lib/fvm/fvm
+
+  policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check every system call number, ioctl and IPv4 address
+        run: make test-policy
+
+  fuzz:
+    if: inputs.fuzz_seconds != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fuzz the device code
+        env:
+          FUZZ_SECONDS: ${{ inputs.fuzz_seconds }}
+        run: |
+          if ! [[ $FUZZ_SECONDS =~ ^[0-9]+$ ]]; then
+            echo "::error::fuzz_seconds must be a number"
+            exit 1
+          fi
+          make fuzz DURATION="$FUZZ_SECONDS"
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-findings
+          path: build/fuzz/

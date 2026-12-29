@@ -1,0 +1,81 @@
+# Performance
+
+For people who wonder where the time goes, or want to make it faster without breaking anything.
+
+## The computers
+
+All numbers are from one of these. Times are medians.
+
+- **Desktop:** Ryzen 5 3600. The measured program has a processor core to itself, turbo is off, and so are huge pages (memory
+  in pieces of 2 MB instead of 4 KB, which makes setting up a VM's memory much cheaper). Repeated runs of one build agree
+  within about 0.1 ms, but building again moved the result by 0.5 ms. Do not trust smaller differences.
+- **Laptop:** Ryzen AI 9 HX 370, with huge pages. Several milliseconds of noise.
+
+## Booting
+
+Measured from just before the hypervisor is started until the first program in the VM runs. Desktop, 512 MB of memory:
+
+| | 1 CPU | 4 CPUs |
+|---|---|---|
+| Linux with its default configuration, in `fastvm` | 415 ms | 426 ms |
+| Our kernel, in `fastvm` | **46 ms** | **51 ms** |
+
+Laptop, 8 runs each:
+
+| | |
+|---|---|
+| QEMU (`q35`, a full PC), Fedora's kernel | 510 ms |
+| QEMU (`q35`), default configuration | 660 ms |
+| QEMU's minimal machine (`microvm`), default configuration | 389 ms |
+| QEMU's minimal machine, our kernel | 53 ms |
+| `fastvm`, our kernel | **33 ms** |
+| `fastvm`, our kernel, 4 CPUs, 8 GB of memory | **38 ms** |
+
+### Where the time was
+
+Most of it went into work that a VM does not need, or that was done in a slow way:
+
+| Cost | What Linux or the hypervisor was doing | What we did |
+|---|---|---|
+| 240 ms | Sleeping, while detecting how an old serial port signals the processor | Turned the detection off in the configuration |
+| ~28 ms per GB of memory | Preparing its records about every page of memory, reserving a buffer for old devices, and zeroing memory that was already zero | Prepare most records later, in the background; skip the rest (patches 5 and 7). VMs with more than 1 GB get only 128 MB below the 4 GB line, because Linux can only postpone the work above it |
+| ~20 ms per additional CPU | Checking in a loop that the clocks of all CPUs agree | The hypervisor tells Linux that they do (`tsc=reliable`), if the host has already checked its own |
+| ~16 ms | Copying the kernel's memory page by page on first change, as it was mapped from its file | Read the kernel into memory in one go |
+| ~15 ms | Preparing the tracing system: for every name to be replaced, all descriptions were searched again | Search once for all names (patch 3) |
+| ~11 ms | Fully decoding the instructions at ~46,000 places that have to be adapted to the processor | Recognize the common case by its first byte (patch 1) |
+| ~9 ms | Sorting a table of function calls, twice per boot | Sort it when the kernel is compiled (patch 2) |
+| ~56 ms (laptop) | Setting up guest memory in pieces of 4 KB | Ask for huge pages; the host must allow them |
+
+Two smaller patches avoid needless work: number 4 stops a text search from measuring the whole text before it starts, and
+number 6 skips a debugging aid that fills freed memory with a pattern. Patch 8 is for snapshots. All are in [`kernel/patches/`](../kernel/patches/).
+
+## Starting from a snapshot
+
+Time until the program in the VM runs again, with the sandbox on, on the desktop:
+
+| | Normal boot | From a snapshot |
+|---|---|---|
+| Minimal Linux; the snapshot is of an Alpine shell | 45.9 ms | **4.0 ms** |
+| Debian with Python and numpy loaded | 238 ms | **4.6 ms** |
+
+With the `fvm` command around it, on the same computer: `fvm run dev -- true` takes 10.6 ms from start to finish, and
+`fvm exec` in a running VM 1.1 ms.
+
+On the laptop, 100 copies of the numpy VM, started at once, were ready in 77 ms and needed about 2.5 MB of memory each.
+
+About 0.7 ms of a start is the sandbox. A good part of the rest is the guest touching its memory for the first time, one page
+after another. `fastvm -r FILE -W MS` can record which pages are needed and load them together from then on. This helped on the
+laptop and made things *slower* on the desktop, so it is not used by default. Measure before you use it.
+
+## How to measure without fooling yourself
+
+`fastvm -v` prints a timeline of its own steps when the VM ends. The tools for comparisons are in [`bench/`](../bench/).
+
+- **Give the stopwatch its own core.** If the program that measures shares a core with the VM, it may not notice that the VM
+  is ready until the kernel's scheduler next looks at that core. This happens at a fixed interval, the scheduler tick: every
+  1 ms on many systems, 4 ms on others. On the desktop, starts from a snapshot seemed to take 4.25, 7.8 or 11.8 ms and
+  nothing in between: steps of 4 ms. This hid that one change made no difference and another one did harm.
+- **Compare medians of many runs**, and look at the spread. Ignore the first runs, when files are not in memory yet.
+- **Build again before believing a small gain.** The same source can differ by 0.5 ms from build to build.
+- **Say which computer.** Huge pages alone turn some improvements into losses.
+- **Measure to the point that matters:** the first output of a program in the VM, not the moment the hypervisor is ready.

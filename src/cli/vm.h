@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Starting VMs, and finding those that stay running by their names.
+#pragma once
+
+#include <stdbool.h>
+#include <sys/types.h>
+
+struct vm_options {
+	const char *network;      // for fastvm -n; NULL: none
+	const char *write_budget; // for fastvm -q; NULL: its default
+	bool show_console;        // on our stderr
+};
+
+struct vm {
+	pid_t pid;
+	int messages; // a pipe with what fastvm has to say, unless it shares our stderr
+};
+
+// Starts a VM for one client, which ends when that disconnects. Sets *channel to the connection.
+struct vm start_private_vm(const char *snapshot, const struct vm_options *options, int *channel);
+
+// Starts a VM that stays, and that connect_to_vm() can find.
+struct vm start_named_vm(const char *snapshot, const struct vm_options *options, const char *name);
+
+// Prints the VM's messages, until none has come for this many milliseconds.
+void show_messages(const struct vm *vm, int patience);
+
+// Returns -1 if there is no running VM of that name.
+int connect_to_vm(const char *name);
+
+void stop_vm(const char *name);
+void list_vms(void);

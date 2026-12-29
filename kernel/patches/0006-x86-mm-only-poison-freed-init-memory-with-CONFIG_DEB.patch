@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fvm developers <fvm@localhost>
+Date: Mon, 28 Dec 2026 14:53:05 -0500
+Subject: [PATCH] x86/mm: only poison freed init memory with CONFIG_DEBUG_VM
+
+free_init_pages() fills init memory with a poison value before it frees it.
+That helps to find code that uses the memory afterwards, but it has to write
+to every page. In a VM the host must then provide memory for pages that the
+guest may never touch again.
+
+Only do it with CONFIG_DEBUG_VM. Without it, accesses to freed init memory are
+no longer made visible by the poison value.
+---
+ arch/x86/mm/init.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/arch/x86/mm/init.c b/arch/x86/mm/init.c
+index 079f8c7e9..af9fc8ec7 100644
+--- a/arch/x86/mm/init.c
++++ b/arch/x86/mm/init.c
+@@ -933,8 +933,10 @@ void free_init_pages(const char *what, unsigned long begin, unsigned long end)
+ 		set_memory_nx(begin, (end - begin) >> PAGE_SHIFT);
+ 		set_memory_rw(begin, (end - begin) >> PAGE_SHIFT);
+ 
++		/* Poisoning is a debugging aid, and has to touch every page. */
+ 		free_reserved_area((void *)begin, (void *)end,
+-				   POISON_FREE_INITMEM, what);
++				   IS_ENABLED(CONFIG_DEBUG_VM) ?
++				   POISON_FREE_INITMEM : -1, what);
+ 	}
+ }
+ 
+-- 
+2.56.0
+

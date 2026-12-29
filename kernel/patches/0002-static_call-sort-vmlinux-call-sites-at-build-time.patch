@@ -1,0 +1,175 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fvm developers <fvm@localhost>
+Date: Mon, 28 Dec 2026 14:53:05 -0500
+Subject: [PATCH] static_call: sort vmlinux call sites at build time
+
+static_call_init() sorts the call sites of vmlinux by key at boot. On CPUs
+that need return thunks it runs a second time, and sorts the sorted table
+again. On a Ryzen 5 3600 this takes about 9 ms in total.
+
+The order does not depend on where the kernel is loaded, because all entries
+are relative to their own address. So sort the table once, when vmlinux is
+linked, in the same way as sorttable does it for the exception table.
+
+At boot, check whether the table is in order before sorting it. That is a
+single pass over the entries, and it keeps modules working, whose tables are
+not sorted at build time.
+---
+ kernel/static_call_inline.c |  9 ++++
+ scripts/Makefile            |  1 +
+ scripts/link-vmlinux.sh     |  9 ++++
+ scripts/sort-static-calls.c | 90 +++++++++++++++++++++++++++++++++++++
+ 4 files changed, 109 insertions(+)
+ create mode 100644 scripts/sort-static-calls.c
+
+diff --git a/kernel/static_call_inline.c b/kernel/static_call_inline.c
+index 2b6a0d99c..a730bdf3b 100644
+--- a/kernel/static_call_inline.c
++++ b/kernel/static_call_inline.c
+@@ -106,6 +106,15 @@ static void static_call_site_swap(void *_a, void *_b, int size)
+ static inline void static_call_sort_entries(struct static_call_site *start,
+ 					    struct static_call_site *stop)
+ {
++	struct static_call_site *site;
++
++	/* vmlinux is sorted at build time, and this can run twice per boot. */
++	for (site = start; site + 1 < stop; site++)
++		if (static_call_site_cmp(site, site + 1) > 0)
++			break;
++	if (site + 1 >= stop)
++		return;
++
+ 	sort(start, stop - start, sizeof(struct static_call_site),
+ 	     static_call_site_cmp, static_call_site_swap);
+ }
+diff --git a/scripts/Makefile b/scripts/Makefile
+index 3434a82a1..22695f0ea 100644
+--- a/scripts/Makefile
++++ b/scripts/Makefile
+@@ -6,6 +6,7 @@
+ hostprogs-always-$(CONFIG_KALLSYMS)			+= kallsyms
+ hostprogs-always-$(BUILD_C_RECORDMCOUNT)		+= recordmcount
+ hostprogs-always-$(CONFIG_BUILDTIME_TABLE_SORT)		+= sorttable
++hostprogs-always-$(CONFIG_HAVE_STATIC_CALL_INLINE)	+= sort-static-calls
+ hostprogs-always-$(CONFIG_ASN1)				+= asn1_compiler
+ hostprogs-always-$(CONFIG_MODULE_SIG_FORMAT)		+= sign-file
+ hostprogs-always-$(CONFIG_SYSTEM_EXTRA_CERTIFICATE)	+= insert-sys-cert
+diff --git a/scripts/link-vmlinux.sh b/scripts/link-vmlinux.sh
+index ab0b8125c..b7b953b63 100755
+--- a/scripts/link-vmlinux.sh
++++ b/scripts/link-vmlinux.sh
+@@ -302,6 +302,15 @@ if is_enabled CONFIG_BUILDTIME_TABLE_SORT; then
+ 	fi
+ fi
+ 
++if is_enabled CONFIG_HAVE_STATIC_CALL_INLINE && is_enabled CONFIG_64BIT; then
++	info SORTSC "${VMLINUX}"
++	${NM} "${VMLINUX}" > .tmp_vmlinux.nm-sort
++	if ! ${objtree}/scripts/sort-static-calls "${VMLINUX}" .tmp_vmlinux.nm-sort; then
++		echo >&2 Failed to sort static call sites
++		exit 1
++	fi
++fi
++
+ # step a (see comment above)
+ if is_enabled CONFIG_KALLSYMS; then
+ 	if ! cmp -s System.map "${kallsyms_sysmap}"; then
+diff --git a/scripts/sort-static-calls.c b/scripts/sort-static-calls.c
+new file mode 100644
+index 000000000..457c6d495
+--- /dev/null
++++ b/scripts/sort-static-calls.c
+@@ -0,0 +1,90 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Sort vmlinux's static_call_sites by key at build time, so that boot does not
++ * have to. Usage: sort-static-calls <vmlinux> <nm output>
++ */
++#include <elf.h>
++#include <fcntl.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++struct site { int32_t addr, key; };		/* self-relative */
++struct abs_site { uint64_t addr, key; };	/* key has flags in bits 0-1 */
++
++static int cmp(const void *_a, const void *_b)
++{
++	const struct abs_site *a = _a, *b = _b;
++	uint64_t ka = a->key & ~3ull, kb = b->key & ~3ull;
++
++	if (ka != kb)
++		return ka < kb ? -1 : 1;
++	return a->addr < b->addr ? -1 : a->addr > b->addr;
++}
++
++int main(int argc, char **argv)
++{
++	uint64_t start = 0, stop = 0, addr;
++	char line[4096], name[4096], type;
++	struct abs_site *tmp;
++	struct site *sites = NULL;
++	struct stat st;
++	Elf64_Ehdr *eh;
++	Elf64_Shdr *sh;
++	size_t i, n;
++	FILE *f;
++	int fd;
++
++	if (argc != 3)
++		return 2;
++	f = fopen(argv[2], "r");
++	if (!f)
++		return 1;
++	while (fgets(line, sizeof(line), f)) {
++		if (sscanf(line, "%lx %c %4095s", &addr, &type, name) != 3)
++			continue;
++		if (!strcmp(name, "__start_static_call_sites"))
++			start = addr;
++		else if (!strcmp(name, "__stop_static_call_sites"))
++			stop = addr;
++	}
++	fclose(f);
++	if (!start || stop <= start)
++		return 0;
++
++	fd = open(argv[1], O_RDWR);
++	if (fd < 0 || fstat(fd, &st))
++		return 1;
++	eh = mmap(NULL, st.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++	if (eh == MAP_FAILED || memcmp(eh->e_ident, ELFMAG, SELFMAG) ||
++	    eh->e_ident[EI_CLASS] != ELFCLASS64)
++		return 1;
++	sh = (void *)eh + eh->e_shoff;
++	for (i = 0; i < eh->e_shnum; i++)
++		if (sh[i].sh_type == SHT_PROGBITS && sh[i].sh_addr <= start &&
++		    stop <= sh[i].sh_addr + sh[i].sh_size)
++			sites = (void *)eh + sh[i].sh_offset + (start - sh[i].sh_addr);
++	if (!sites)
++		return 1;
++
++	n = (stop - start) / sizeof(*sites);
++	tmp = calloc(n, sizeof(*tmp));
++	if (!tmp)
++		return 1;
++	for (i = 0; i < n; i++) {
++		addr = start + i * sizeof(*sites);
++		tmp[i].addr = addr + sites[i].addr;
++		tmp[i].key = addr + 4 + sites[i].key;
++	}
++	qsort(tmp, n, sizeof(*tmp), cmp);
++	for (i = 0; i < n; i++) {
++		addr = start + i * sizeof(*sites);
++		sites[i].addr = tmp[i].addr - addr;
++		sites[i].key = tmp[i].key - (addr + 4);
++	}
++	return munmap(eh, st.st_size) || close(fd);
++}
+-- 
+2.56.0
+

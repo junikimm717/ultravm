@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fvm developers <fvm@localhost>
+Date: Mon, 28 Dec 2026 14:53:05 -0500
+Subject: [PATCH] x86/dma: do not allocate swiotlb for addressing limits
+ without PCI
+
+With more than 4 GB of RAM, x86 allocates the swiotlb bounce buffer, 64 MB by
+default, for devices that can only address 32 bits.
+
+Those are PCI devices. A kernel without PCI support cannot have any, so the
+buffer only wastes memory, and time at boot. Do not allocate it then. Memory
+encryption, which needs bounce buffers for another reason, still enables them
+as before.
+---
+ arch/x86/kernel/pci-dma.c | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/arch/x86/kernel/pci-dma.c b/arch/x86/kernel/pci-dma.c
+index 75cf8f6ae..d659638aa 100644
+--- a/arch/x86/kernel/pci-dma.c
++++ b/arch/x86/kernel/pci-dma.c
+@@ -43,8 +43,11 @@ static unsigned int x86_swiotlb_flags;
+ 
+ static void __init pci_swiotlb_detect(void)
+ {
+-	/* don't initialize swiotlb if iommu=off (no_iommu=1) */
+-	if (!no_iommu && max_possible_pfn > MAX_DMA32_PFN)
++	/*
++	 * Don't initialize swiotlb if iommu=off (no_iommu=1), or if there is no
++	 * PCI and hence no device that is limited to 32-bit DMA addresses.
++	 */
++	if (IS_ENABLED(CONFIG_PCI) && !no_iommu && max_possible_pfn > MAX_DMA32_PFN)
+ 		x86_swiotlb_enable = true;
+ 
+ 	/*
+-- 
+2.56.0
+

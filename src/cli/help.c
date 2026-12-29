@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// The help texts of fvm. The first line of each command's text is also shown after a mistake.
+#include "help.h"
+
+// clang-format off
+#define COMMAND_OPTIONS \
+	"  -t SECONDS     kill the command after this time; the exit status is then 124.\n" \
+	"                 With fvm run, copying a directory with -i counts as well\n" \
+	"  -w DIR         run the command in this directory of the VM\n" \
+	"  -e NAME=VALUE  set an environment variable; can be repeated\n"
+
+#define VM_OPTIONS \
+	"  -n NETWORK     give the VM a network connection; without this it has none\n" \
+	"                   user       the internet, but not this machine or its local network\n" \
+	"                   user,lan   the local network and this machine as well\n" \
+	"  -q MIB         how much the VM may write to its disk (default: 4096). What it writes\n" \
+	"                 is kept in memory. Beyond the limit, writes fail\n" \
+	"  -v             show the VM's console and the hypervisor's messages on stderr\n"
+
+#define IMAGE_ARGUMENT \
+	"IMAGE is the name of an image (see: fvm image ls) or the path of a snapshot file.\n"
+
+const char help_overview[] =
+	"usage: fvm COMMAND ...\n"
+	"\n"
+	"Runs commands in virtual machines that start in milliseconds from a snapshot.\n"
+	"\n"
+	"A new VM for one command, thrown away afterwards:\n"
+	"  fvm run [OPTIONS] IMAGE -- COMMAND...\n"
+	"\n"
+	"A VM that stays, for many commands:\n"
+	"  fvm start [OPTIONS] IMAGE NAME\n"
+	"  fvm exec [OPTIONS] NAME -- COMMAND...\n"
+	"  fvm push NAME HOST_DIR VM_DIR     copy a directory into the VM\n"
+	"  fvm pull NAME VM_DIR HOST_DIR     copy a directory out of the VM\n"
+	"  fvm ls                            list these VMs\n"
+	"  fvm stop NAME\n"
+	"\n"
+	"Other:\n"
+	"  fvm image ...                     build, import, export, list and remove images\n"
+	"  fvm version\n"
+	"\n"
+	"For the options of a command: fvm COMMAND --help\n"
+	"\n"
+	"Exit status: that of the command in the VM, or\n"
+	"  124  the command ran into the time limit\n"
+	"  125  fvm failed, or the VM ended before the command did\n"
+	"  126  the command cannot be run\n"
+	"  127  the command was not found in the VM\n";
+
+const char help_run[] =
+	"usage: fvm run [OPTIONS] IMAGE -- COMMAND...\n"
+	"\n"
+	"Starts a new VM, runs the command in it, and throws the VM away.\n"
+	IMAGE_ARGUMENT
+	"\n"
+	COMMAND_OPTIONS
+	"  -i HOST_DIR    first copy the contents of this directory into the VM, to the directory\n"
+	"                 given with -w (default: /work)\n"
+	VM_OPTIONS;
+
+const char help_start[] =
+	"usage: fvm start [OPTIONS] IMAGE NAME\n"
+	"\n"
+	"Starts a VM that runs until 'fvm stop NAME'. Use it with fvm exec, push and pull.\n"
+	IMAGE_ARGUMENT
+	"\n"
+	VM_OPTIONS
+	"                 (for as long as it runs: whoever captures stderr has to wait for that)\n";
+
+const char help_exec[] =
+	"usage: fvm exec [OPTIONS] NAME -- COMMAND...\n"
+	"\n"
+	"Runs a command in a VM that was started with 'fvm start'. If another command is\n"
+	"running in the VM, this one waits for it to end.\n"
+	"\n"
+	COMMAND_OPTIONS;
+
+const char help_push[] =
+	"usage: fvm push [-t SECONDS] NAME HOST_DIR VM_DIR\n"
+	"\n"
+	"Copies the contents of HOST_DIR into VM_DIR, which is created if necessary.\n"
+	"\n"
+	"  -t SECONDS     give up after this time; the exit status is then 124\n";
+
+const char help_pull[] =
+	"usage: fvm pull [-t SECONDS] NAME VM_DIR HOST_DIR\n"
+	"\n"
+	"Copies the contents of VM_DIR to HOST_DIR, which must not exist yet: the VM decides what\n"
+	"is in there, and must not be able to overwrite anything of yours.\n"
+	"\n"
+	"  -t SECONDS     give up after this time; the exit status is then 124\n";
+
+const char help_stop[] =
+	"usage: fvm stop NAME\n"
+	"\n"
+	"Ends a VM that was started with 'fvm start'. Everything in it is lost.\n";
+
+const char help_ls[] =
+	"usage: fvm ls\n"
+	"\n"
+	"Lists the VMs that were started with 'fvm start', and whether they are still running.\n"
+	"To forget one that is dead: fvm stop NAME\n";
+
+const char help_version[] =
+	"usage: fvm version\n"
+	"\n"
+	"Prints the version, and a checksum of the source code that snapshots depend on.\n";

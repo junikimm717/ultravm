@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Guest RAM: where things are in it, and the only way to reach it safely.
+#define _GNU_SOURCE
+#include "guest_memory.h"
+#include "trace.h"
+#include "util.h"
+#include "vm.h"
+
+#include <errno.h>
+#include <linux/kvm.h>
+#include <stdio.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+
+struct guest_memory guest_memory;
+
+static void add_region(int slot, uint64_t address, uint64_t offset, uint64_t size)
+{
+	struct kvm_userspace_memory_region region = {
+	    .slot = slot,
+	    .guest_phys_addr = address,
+	    .memory_size = size,
+	    .userspace_addr = (uint64_t)guest_memory.base + offset,
+	};
+	CHECK(ioctl(vm.fd, KVM_SET_USER_MEMORY_REGION, &region));
+}
+
+void guest_memory_create(uint64_t size)
+{
+	// Aligned, so that both page tables can use huge pages
+	uintptr_t memory = (uintptr_t)allocate_zeroed(size + HUGE_PAGE_SIZE);
+	guest_memory.base = (uint8_t *)((memory + HUGE_PAGE_SIZE - 1) & ~(HUGE_PAGE_SIZE - 1));
+	madvise(guest_memory.base, size, MADV_HUGEPAGE);
+	guest_memory.size = size;
+	// Linux initializes its page descriptors lazily only in the highest memory zone. So a big
+	// VM gets little memory below 4 GiB, which is a zone of its own.
+	guest_memory.low_size = size <= 1ul << 30 ? size : 128ul << 20;
+	add_region(0, 0, 0, guest_memory.low_size);
+	if (size > guest_memory.low_size)
+		add_region(1, UPPER_RAM_START, guest_memory.low_size, size - guest_memory.low_size);
+	trace_mark("memory", 0);
+}
+
+void *guest_pointer(uint64_t address, uint64_t length)
+{
+	uint64_t offset = address;
+	uint64_t end = guest_memory.low_size;
+	if (address >= UPPER_RAM_START) {
+		offset = address - UPPER_RAM_START + guest_memory.low_size;
+		end = guest_memory.size;
+	}
+	return offset < end && length <= end - offset ? guest_memory.base + offset : NULL;
+}
+
+uint64_t guest_address(uint64_t offset)
+{
+	if (offset < guest_memory.low_size)
+		return offset;
+	return offset - guest_memory.low_size + UPPER_RAM_START;
+}
+
+void guest_memory_prefault(uint64_t address, uint64_t length)
+{
+#ifdef KVM_PRE_FAULT_MEMORY
+	struct kvm_pre_fault_memory range = {
+	    .gpa = address & ~(PAGE_SIZE - 1),
+	    .size = (length + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1),
+	};
+	while (range.size && ioctl(vm.vcpus[0].fd, KVM_PRE_FAULT_MEMORY, &range) < 0) {
+		if (errno == EINTR || errno == EAGAIN)
+			continue;
+		if (verbose)
+			perror("fastvm: prefault");
+		return;
+	}
+#endif
+}

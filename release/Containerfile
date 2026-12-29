@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# The compiler and tools for the release. Pinned, so that the same source gives the same result:
+# the base image by its digest, and the packages by the date of the Debian archive.
+
+# Debian 13 "trixie"
+FROM debian@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+ARG ARCHIVE_DATE=20261227T000000Z
+
+# The signatures of an old archive have expired by definition, hence check-valid-until=no.
+RUN rm -f /etc/apt/sources.list.d/* \
+ && printf 'deb [check-valid-until=no] http://snapshot.debian.org/archive/%s\n' \
+        "debian/$ARCHIVE_DATE trixie main" \
+        "debian-security/$ARCHIVE_DATE trixie-security main" > /etc/apt/sources.list \
+ && apt-get update -qq \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+        bc bison cpio file flex gcc libc6-dev libelf-dev libssl-dev make patch perl python3 \
+        xz-utils zstd

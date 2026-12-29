@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Builds the release and checks that it is reproducible. Runs no VMs, so any runner will do.
+name: Build
+on:
+  workflow_dispatch:
+    inputs:
+      verify:
+        description: Build twice from nothing and require identical results
+        type: boolean
+        default: true
+      publish:
+        description: Also create a draft GitHub release named after VERSION
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Cache the Linux archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/dl
+          key: sources-${{ hashFiles('release/sources.sha256') }}
+      - name: Build
+        env:
+          TARGET: ${{ inputs.verify && 'release-check' || 'release' }}
+        run: make "$TARGET"
+      - name: Summary
+        run: |
+          {
+            echo "**fvm $(cat VERSION)** ($(release/id.sh))"
+            echo '```'
+            cat dist/*.sha256
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fvm-release
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    if: inputs.publish
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fvm-release
+          path: dist
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: >-
+            Check the download with: sha256sum -c fvm-*.sha256.
+            To build the same file yourself: make release-check
+        run: |
+          (cd dist && sha256sum -c ./*.sha256)
+          gh release create "v$(cat VERSION)" dist/* --draft --target "$GITHUB_SHA" \
+            --title "fvm $(cat VERSION)" --notes "$NOTES"

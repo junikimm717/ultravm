@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Tools for building typical projects: C, C++, Python and Node.js.
+
+# Debian 12 "bookworm". setup.sh pins the date of the package archive.
+base   = docker.io/library/debian@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+size   = 8G
+memory = 4096
+cpus   = 4

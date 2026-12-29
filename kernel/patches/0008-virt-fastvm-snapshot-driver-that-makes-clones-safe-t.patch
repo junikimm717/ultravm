@@ -1,0 +1,208 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fvm developers <fvm@localhost>
+Date: Mon, 28 Dec 2026 16:51:24 -0500
+Subject: [PATCH] virt: fastvm snapshot driver that makes clones safe to run
+ side by side
+
+A VM that is started from a snapshot continues with the state of the original.
+If several are started from the same one, they hand out the same random
+numbers, and their clocks show the time of the snapshot.
+
+vmgenid tells the guest about this, but only through an interrupt. Until it
+has been handled, other CPUs can hand out random numbers from the shared
+state.
+
+Add a driver for the fastvm hypervisor that closes this window. Writing to
+/sys/kernel/fastvm/snapshot stops all CPUs, with interrupts off, and asks the
+hypervisor for a snapshot. In every VM started from it, execution continues at
+that point. The driver reads a secret seed and the current time from the
+hypervisor, and reseeds the random number generator before any other CPU runs
+again. It then sets the clock and notifies the users of the vmfork chain, for
+example WireGuard, which drops its session keys.
+
+/sys/kernel/fastvm/generation counts the resumes, so that programs can notice
+them.
+
+For this, split add_vmfork_randomness() into two functions: one that can be
+called with all CPUs stopped, and one that runs the notifiers, which may
+sleep.
+---
+ drivers/char/random.c          | 16 ++++++
+ drivers/virt/Kconfig           |  7 +++
+ drivers/virt/Makefile          |  1 +
+ drivers/virt/fastvm_snapshot.c | 92 ++++++++++++++++++++++++++++++++++
+ include/linux/random.h         |  2 +
+ 5 files changed, 118 insertions(+)
+ create mode 100644 drivers/virt/fastvm_snapshot.c
+
+diff --git a/drivers/char/random.c b/drivers/char/random.c
+index b4da1fb97..71bd78de4 100644
+--- a/drivers/char/random.c
++++ b/drivers/char/random.c
+@@ -988,6 +988,22 @@ void __cold add_vmfork_randomness(const void *unique_vm_id, size_t len)
+ EXPORT_SYMBOL_GPL(add_vmfork_randomness);
+ #endif
+ 
++/*
++ * The two halves of the above, for callers that can keep all CPUs from running
++ * until the crng has been reseeded. The first one may be called in atomic
++ * context, the second one has to follow.
++ */
++void __cold vmfork_reseed_atomic(const void *seed, size_t len)
++{
++	add_device_randomness(seed, len);
++	crng_reseed(NULL);
++}
++
++void __cold vmfork_notify(void)
++{
++	blocking_notifier_call_chain(&vmfork_chain, 0, NULL);
++}
++
+ int __cold register_random_vmfork_notifier(struct notifier_block *nb)
+ {
+ 	return blocking_notifier_chain_register(&vmfork_chain, nb);
+diff --git a/drivers/virt/Kconfig b/drivers/virt/Kconfig
+index 52eb7e4ba..137047903 100644
+--- a/drivers/virt/Kconfig
++++ b/drivers/virt/Kconfig
+@@ -23,6 +23,13 @@ config VMGENID
+ 
+ 	  Prefer Y to M so that this protection is activated very early.
+ 
++config FASTVM_SNAPSHOT
++	bool "Snapshots under the fastvm hypervisor"
++	depends on X86_64 && VMGENID=y
++	help
++	  Lets root save the running VM through /sys/kernel/fastvm/snapshot, and
++	  makes VMs that are started from it safe to run side by side.
++
+ config FSL_HV_MANAGER
+ 	tristate "Freescale hypervisor management driver"
+ 	depends on FSL_SOC
+diff --git a/drivers/virt/Makefile b/drivers/virt/Makefile
+index f29901bd7..4bfc45948 100644
+--- a/drivers/virt/Makefile
++++ b/drivers/virt/Makefile
+@@ -5,6 +5,7 @@
+ 
+ obj-$(CONFIG_FSL_HV_MANAGER)	+= fsl_hypervisor.o
+ obj-$(CONFIG_VMGENID)		+= vmgenid.o
++obj-$(CONFIG_FASTVM_SNAPSHOT)	+= fastvm_snapshot.o
+ obj-y				+= vboxguest/
+ 
+ obj-$(CONFIG_NITRO_ENCLAVES)	+= nitro_enclaves/
+diff --git a/drivers/virt/fastvm_snapshot.c b/drivers/virt/fastvm_snapshot.c
+new file mode 100644
+index 000000000..691b6a432
+--- /dev/null
++++ b/drivers/virt/fastvm_snapshot.c
+@@ -0,0 +1,92 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Snapshots of the whole VM, for the fastvm hypervisor.
++ *
++ * Writing to /sys/kernel/fastvm/snapshot makes the hypervisor save the VM. The
++ * write returns in every VM that is started from the snapshot. By then the RNG
++ * has been reseeded with a secret unique to that VM, and the clock is right.
++ */
++#include <linux/capability.h>
++#include <linux/io.h>
++#include <linux/kobject.h>
++#include <linux/module.h>
++#include <linux/random.h>
++#include <linux/stop_machine.h>
++#include <linux/sysfs.h>
++#include <linux/timekeeping.h>
++
++#define FASTVM_PORT_CTL		0x5e8	/* read: magic, write 1: take snapshot */
++#define FASTVM_PORT_DATA	0x5ec	/* read: struct resume_info, by dword */
++#define FASTVM_MAGIC		0x4d565346	/* "FSVM" */
++
++struct resume_info {
++	u32 seed[8];
++	u32 sec_lo, sec_hi, nsec;
++};
++
++static DEFINE_MUTEX(snapshot_lock);
++static unsigned int generation;
++
++/*
++ * All CPUs are here with interrupts off, so none of them can hold a lock we
++ * need, or hand out random numbers from the state that the clones share.
++ */
++static int fastvm_snapshot_stopped(void *data)
++{
++	struct resume_info *info = data;
++	int i;
++
++	outl(1, FASTVM_PORT_CTL);
++	/* This may be a different VM now, much later. */
++	for (i = 0; i < sizeof(*info) / 4; i++)
++		((u32 *)info)[i] = inl(FASTVM_PORT_DATA);
++	vmfork_reseed_atomic(info->seed, sizeof(info->seed));
++	memzero_explicit(info->seed, sizeof(info->seed));
++	return 0;
++}
++
++static ssize_t snapshot_store(struct kobject *kobj, struct kobj_attribute *attr,
++			      const char *buf, size_t count)
++{
++	struct resume_info info;
++	struct timespec64 ts;
++	int ret;
++
++	if (!capable(CAP_SYS_ADMIN))
++		return -EPERM;
++	if (inl(FASTVM_PORT_CTL) != FASTVM_MAGIC)
++		return -ENODEV;
++
++	mutex_lock(&snapshot_lock);
++	ret = stop_machine(fastvm_snapshot_stopped, &info, NULL);
++	if (!ret) {
++		generation++;
++		ts.tv_sec = info.sec_lo | (u64)info.sec_hi << 32;
++		ts.tv_nsec = info.nsec;
++		ret = do_settimeofday64(&ts);
++		vmfork_notify();
++	}
++	mutex_unlock(&snapshot_lock);
++	return ret ?: count;
++}
++static struct kobj_attribute snapshot_attr = __ATTR_WO(snapshot);
++
++static ssize_t generation_show(struct kobject *kobj, struct kobj_attribute *attr,
++			       char *buf)
++{
++	return sysfs_emit(buf, "%u\n", generation);
++}
++static struct kobj_attribute generation_attr = __ATTR_RO(generation);
++
++static struct attribute *fastvm_attrs[] = {
++	&snapshot_attr.attr, &generation_attr.attr, NULL
++};
++static const struct attribute_group fastvm_group = {
++	.name = "fastvm", .attrs = fastvm_attrs
++};
++
++static int __init fastvm_snapshot_init(void)
++{
++	return sysfs_create_group(kernel_kobj, &fastvm_group);
++}
++late_initcall(fastvm_snapshot_init);
+diff --git a/include/linux/random.h b/include/linux/random.h
+index 8a8064dc3..a0455bc01 100644
+--- a/include/linux/random.h
++++ b/include/linux/random.h
+@@ -29,6 +29,8 @@ static inline void add_latent_entropy(void)
+ 
+ #if IS_ENABLED(CONFIG_VMGENID)
+ void add_vmfork_randomness(const void *unique_vm_id, size_t len);
++void vmfork_reseed_atomic(const void *seed, size_t len);
++void vmfork_notify(void);
+ int register_random_vmfork_notifier(struct notifier_block *nb);
+ int unregister_random_vmfork_notifier(struct notifier_block *nb);
+ #else
+-- 
+2.56.0
+

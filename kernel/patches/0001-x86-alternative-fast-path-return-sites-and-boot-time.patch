@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fvm developers <fvm@localhost>
+Date: Mon, 28 Dec 2026 14:53:05 -0500
+Subject: [PATCH] x86/alternative: fast-path return sites and boot-time text
+ pokes
+
+The boot CPU rewrites tens of thousands of return sites while it applies
+alternatives. apply_returns() runs the full instruction decoder on each of
+them, although compilers emit an unprefixed JMP.d32 at practically all of
+them. In a VM on a Ryzen 5 3600 the decoding takes about 11 ms of the boot.
+
+Recognise the common instruction by its first byte, and only decode the
+others.
+
+Every one of these sites is then written by text_poke_early(), which ends
+with sync_core(), a serializing instruction. While the system is booting only
+one CPU runs, there are no modules, and the store goes to the address that the
+code executes from. The rules for self-modifying code apply, so returning from
+the function is sufficient. Skip sync_core() in that case.
+
+Together with the next two patches and a smaller configuration, this takes
+the boot of a 512 MB VM on that machine from 92.8 to 62.7 ms.
+---
+ arch/x86/kernel/alternative.c | 32 ++++++++++++++++++++++++++------
+ 1 file changed, 26 insertions(+), 6 deletions(-)
+
+diff --git a/arch/x86/kernel/alternative.c b/arch/x86/kernel/alternative.c
+index efbc11f8c..35bb92a35 100644
+--- a/arch/x86/kernel/alternative.c
++++ b/arch/x86/kernel/alternative.c
+@@ -1075,13 +1075,23 @@ void __init_or_module noinline apply_returns(s32 *start, s32 *end)
+ 		struct insn insn;
+ 		int len, ret;
+ 		u8 bytes[16];
+-		u8 op;
++		u8 op = *(u8 *)addr;
+ 
+-		ret = insn_decode_kernel(&insn, addr);
+-		if (WARN_ON_ONCE(ret < 0))
+-			continue;
++		/*
++		 * Compilers emit an unprefixed JMP.d32 at practically every
++		 * return site; do not run the full decoder tens of thousands of
++		 * times just to learn that.
++		 */
++		if (op == JMP32_INSN_OPCODE) {
++			insn.length = JMP32_INSN_SIZE;
++			insn.immediate.value = *(s32 *)(addr + 1);
++		} else {
++			ret = insn_decode_kernel(&insn, addr);
++			if (WARN_ON_ONCE(ret < 0))
++				continue;
++			op = insn.opcode.bytes[0];
++		}
+ 
+-		op = insn.opcode.bytes[0];
+ 		if (op == JMP32_INSN_OPCODE)
+ 			dest = addr + insn.length + insn.immediate.value;
+ 
+@@ -2330,7 +2340,17 @@ void __init_or_module text_poke_early(void *addr, const void *opcode,
+ {
+ 	unsigned long flags;
+ 
+-	if (boot_cpu_has(X86_FEATURE_NX) &&
++	if (system_state == SYSTEM_BOOTING) {
++		/*
++		 * Only the boot CPU runs and there are no modules. The store
++		 * uses the address the code executes from, so self-modifying
++		 * code rules apply: returning from here is sufficient, no
++		 * serializing instruction is needed.
++		 */
++		local_irq_save(flags);
++		memcpy(addr, opcode, len);
++		local_irq_restore(flags);
++	} else if (boot_cpu_has(X86_FEATURE_NX) &&
+ 	    is_module_text_address((unsigned long)addr)) {
+ 		/*
+ 		 * Modules text is marked initially as non-executable, so the
+-- 
+2.56.0
+

@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// The messages between fvm on the host and fvm-agent in the VM. Both sides include this file.
+//
+// Everything is sent as frames: the type (1 byte), the length of the payload (4 bytes, little
+// endian), and the payload.
+//
+// To run a command, the host sends its arguments, environment and directory one frame each, then
+// FRAME_START. While the command runs, the host sends input and the agent sends output. The agent
+// ends with FRAME_EXIT, after which the host may start another command. Only one runs at a time. If
+// the host disconnects, the agent kills the command.
+//
+// The agent is built without a C library, so this file must not include anything.
+#pragma once
+
+// From the host.
+#define FRAME_ARGUMENT 'A'
+#define FRAME_VARIABLE 'V' // of the environment: NAME=VALUE
+#define FRAME_DIRECTORY 'D'
+#define FRAME_START 'X'
+#define FRAME_STDIN 'I'
+#define FRAME_STDIN_END 'i'
+#define FRAME_KILL 'K' // kill the command, but still report how it ended
+
+// From the agent.
+#define FRAME_STDOUT 'O'
+#define FRAME_STDERR 'E'
+#define FRAME_EXIT 'Q' // the exit status in 4 bytes, little endian; 128 + N after signal N
+
+#define FRAME_HEADER_SIZE 5
+#define FRAME_MAX_PAYLOAD 65536
+#define FRAME_MAX_SIZE (FRAME_HEADER_SIZE + FRAME_MAX_PAYLOAD)
+
+// Limits for one command. The host checks them, because the agent ignores what goes beyond.
+#define COMMAND_MAX_ARGUMENTS 4096
+#define COMMAND_MAX_VARIABLES 256
+#define COMMAND_MAX_SIZE (8 * FRAME_MAX_SIZE) // all frames up to and including FRAME_START

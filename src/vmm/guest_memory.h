@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Guest RAM: where things are in it, and the only way to reach it safely.
+#pragma once
+#include <stdint.h>
+
+#define PAGE_SIZE 4096ul
+#define HUGE_PAGE_SIZE (2ul << 20)
+
+// What we place in low memory before a cold boot
+#define GDT_ADDRESS 0x500ul
+#define BOOT_PARAMS_ADDRESS 0x7000ul
+#define BOOT_STACK_TOP 0x8ff0ul
+#define PAGE_TABLE_ADDRESS 0x9000ul
+#define COMMAND_LINE_ADDRESS 0x20000ul
+#define MP_TABLE_ADDRESS 0x9fc00ul
+#define CONVENTIONAL_MEMORY_END 0x9fc00ul // below 1 MiB, the rest belongs to the PC's firmware
+#define HIGH_MEMORY_START 0x100000ul
+
+// Device registers live between low RAM and 4 GiB. The rest of RAM starts at 4 GiB.
+#define UPPER_RAM_START (1ull << 32)
+
+struct guest_memory {
+	uint8_t *base;
+	uint64_t size;
+	uint64_t low_size; // the part below 4 GiB, starting at address 0
+};
+extern struct guest_memory guest_memory;
+
+void guest_memory_create(uint64_t size);
+
+// Translate a guest-physical range to a pointer. Returns null unless all of it is RAM.
+void *guest_pointer(uint64_t address, uint64_t length);
+
+// The guest-physical address of the byte at `offset` in RAM.
+uint64_t guest_address(uint64_t offset);
+
+// Map guest RAM in the CPU's nested page tables in bulk, instead of one exit per page. Only an
+// optimisation.
+void guest_memory_prefault(uint64_t address, uint64_t length);

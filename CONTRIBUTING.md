@@ -1,0 +1,80 @@
+# Contributing
+
+The rules that keep this repository readable. `make lint` enforces the ones a machine can check, and has to pass.
+
+## Where things go
+
+| Place | What belongs there |
+|---|---|
+| `src/vmm/` | `fastvm`, the program that runs one virtual machine. One `.c` file per topic, shared declarations in headers |
+| `src/cli/` | `fvm`, the command people use, and `fvm-image`, which it calls to manage images |
+| `src/agent/` | the program inside the VM that runs commands for `fvm` |
+| `kernel/` | the Linux configuration, and our patches to Linux |
+| `images/NAME/` | recipes for VM images |
+| `tests/` | everything that answers "does it work?" |
+| `tests/guests/` | scripts and programs that tests run inside a VM |
+| `tests/fuzz/` | tests that attack the device code and the security filters with generated input |
+| `tests/sandbox/` | tests that try to break out of the sandbox |
+| `bench/` | everything that answers "how fast is it?" |
+| `examples/` | small, complete things a user might copy |
+| `scripts/` | helpers for building and checking. People run them through `make` |
+| `release/` | how the release is built, and its installer |
+| `docs/` | longer explanations. One topic per file, linked from the README |
+| `build/`, `dist/` | generated. Never edited, never committed |
+
+Nothing else goes in the top directory. If something fits nowhere, change this table in the same commit.
+
+Notes for coding agents are in `AGENTS.md`. `CLAUDE.md`, `GEMINI.md`, `.cursorrules` and others are symbolic links to it,
+because each tool looks for its own name.
+
+## Code
+
+- **One statement per line, one job per function.** Lines have at most 100 characters, functions about 60 lines, files
+  about 500. If a function needs a comment to divide it into parts, make the parts functions.
+- **Names say what a thing is.** `frame_length`, not `l`. Short names are for loop counters and for terms from a
+  specification (`iov`, `lcr`). No abbreviations that only the author knows.
+- **Comments say why**, not what: a constraint, a surprise, the reason for an odd choice. A comment that repeats the code
+  is noise. So are notes about the history ("v2", "now uses"): that is what the commit log is for.
+- **No dead code**, no options nobody uses, no "just in case". Deleting is a contribution.
+- **Do not repeat yourself across files.** Compiler flags live in the `Makefile`, pinned versions in one place each.
+- **Errors tell the user what to do.** Say what failed, on what, and what helps.
+- In C: `#pragma once`, `NULL` for null pointers, `sizeof(x)` with parentheses.
+- C is formatted by `clang-format`, Python by `ruff`, shell by `shfmt`. Shell scripts start with `set -euo pipefail` and pass
+  `shellcheck`. If a shell script needs functions with state, arrays of arrays or parsing, write it in Python.
+- Every source file starts with a licence line (`SPDX-License-Identifier: GPL-2.0-only`) and one sentence saying what it is.
+
+## Security
+
+The guest is hostile, always. In `src/vmm/`:
+
+- Everything the guest controls is read once, copied, and checked before use. Guest memory is only reached through the
+  function that checks its bounds.
+- New system calls, file descriptors or network access after the sandbox is up need a reason in the commit message.
+- The sandbox fails closed: if a step does not work, the VM does not start.
+
+## Tests
+
+- **A test must be able to fail.** For every "this is blocked", also show the case where it is not. For every new kind of
+  bug the fuzzer should find, plant one in `tests/fuzz/mutants.py` and see that it does.
+- A fixed bug gets a test that failed before the fix.
+- Tests clean up after themselves and need neither root nor a particular machine.
+
+## Speed
+
+- Measure before and after. Say on which hardware, how often, and whether the numbers vary.
+- If a change makes things faster only on some machines, say so. If it did not help, remove it.
+
+## Writing
+
+- Write for someone who has never seen this project. Use ordinary words. Explain a technical term the first time, or do
+  without it. Never use a name we made up without saying what it is.
+- The README answers: what is this, how do I use it, what should I know before trusting it. The rest goes to `docs/`.
+- Claims come with their limits. Untested is called untested.
+
+## Before you finish
+
+    make            # builds everything
+    make lint       # formatting, layout, licences, links
+    make test       # runs real virtual machines, takes about a minute
+
+After changes to `src/vmm/` also run `make fuzz`.

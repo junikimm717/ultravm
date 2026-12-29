@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// fvm: runs commands in virtual machines that start from a snapshot. This is its command line.
+#define _GNU_SOURCE
+#include <fcntl.h>
+#include <getopt.h>
+#include <math.h>
+#include <signal.h>
+#include <stdnoreturn.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "../agent/protocol.h"
+#include "files.h"
+#include "fvm.h"
+#include "guest_channel.h"
+#include "help.h"
+#include "image.h"
+#include "vm.h"
+
+#define DEFAULT_UPLOAD_DIRECTORY "/work"
+#define START_TIME_LIMIT 10   // seconds until a new VM has to respond
+#define LAST_MESSAGE_WAIT 300 // milliseconds for a VM that failed to say why
+
+struct options {
+	struct vm_options vm;
+	struct guest_command command;
+	const char *upload; // a directory to copy into the VM first
+	double time_limit;  // in seconds, 0 for none
+};
+
+struct subcommand {
+	const char *name;
+	int min_arguments, max_arguments; // max: -1 for any number
+	int (*run)(struct options *options, char **arguments);
+	const char *help;
+};
+
+static noreturn void explain_usage(const struct subcommand *subcommand)
+{
+	int first_line = strcspn(subcommand->help, "\n");
+	fprintf(stderr, "%.*s\nFor more: fvm %s --help\n", first_line, subcommand->help,
+		subcommand->name);
+	exit(EXIT_FVM_FAILED);
+}
+
+static int connect_or_die(const char *name)
+{
+	int channel = connect_to_vm(name);
+	if (channel < 0)
+		die("no running VM named %s (to see all: fvm ls)", name);
+	return channel;
+}
+
+// The command follows the name of the image or VM, usually after a "--".
+static char **command_after_name(char **arguments)
+{
+	char **command = arguments + 1;
+	if (!strcmp(*command, "--"))
+		command++;
+	if (!*command)
+		die("there is no command to run after the --");
+	return command;
+}
+
+static int run(struct options *options, char **arguments)
+{
+	options->command.arguments = command_after_name(arguments);
+	const char *snapshot = find_snapshot(arguments[0]);
+	// Counts for the upload and the command together, but not for preparing the image.
+	options->command.deadline = deadline_after(options->time_limit);
+	int channel, status = 0;
+	struct vm vm = start_private_vm(snapshot, &options->vm, &channel);
+
+	if (options->upload) {
+		if (!options->command.directory)
+			options->command.directory = DEFAULT_UPLOAD_DIRECTORY;
+		status = push_directory(channel, &options->command, options->upload,
+					options->command.directory);
+	}
+	if (status == 0)
+		status = run_in_guest(channel, &options->command);
+
+	show_messages(&vm, status == EXIT_FVM_FAILED ? LAST_MESSAGE_WAIT : 0);
+	// We do not wait for the VM to be gone: that takes the kernel tens of milliseconds.
+	kill(vm.pid, SIGKILL);
+	if (status == EXIT_FVM_FAILED)
+		fprintf(stderr, "fvm: the VM ended before the command did\n");
+	return status;
+}
+
+static int start(struct options *options, char **arguments)
+{
+	const char *name = arguments[1];
+	if (options->upload)
+		die("start has no option -i; use fvm push after it");
+	struct vm vm = start_named_vm(find_snapshot(arguments[0]), &options->vm, name);
+
+	struct guest_command check = options->command;
+	check.arguments = (char *[]){"/bin/true", NULL};
+	check.deadline = deadline_after(START_TIME_LIMIT);
+	check.input = -1;
+	check.output = STDERR_FILENO;
+	int channel = connect_to_vm(name);
+	if (channel < 0 || run_in_guest(channel, &check)) {
+		show_messages(&vm, LAST_MESSAGE_WAIT);
+		kill(vm.pid, SIGKILL);
+		stop_vm(name);
+		die("the VM did not start (to see its console: fvm start -v ...)");
+	}
+	show_messages(&vm, 0);
+	return 0;
+}
+
+static int exec(struct options *options, char **arguments)
+{
+	options->command.arguments = command_after_name(arguments);
+	options->command.deadline = deadline_after(options->time_limit);
+	int status = run_in_guest(connect_or_die(arguments[0]), &options->command);
+	if (status == EXIT_FVM_FAILED)
+		fprintf(stderr, "fvm: lost the connection to the VM\n");
+	return status;
+}
+
+static int push(struct options *options, char **arguments)
+{
+	options->command.deadline = deadline_after(options->time_limit);
+	return push_directory(connect_or_die(arguments[0]), &options->command, arguments[1],
+			      arguments[2]);
+}
+
+static int pull(struct options *options, char **arguments)
+{
+	options->command.deadline = deadline_after(options->time_limit);
+	return pull_directory(connect_or_die(arguments[0]), &options->command, arguments[1],
+			      arguments[2]);
+}
+
+static int stop(struct options *options, char **arguments)
+{
+	(void)options;
+	stop_vm(arguments[0]);
+	return 0;
+}
+
+static int list(struct options *options, char **arguments)
+{
+	(void)options;
+	(void)arguments;
+	list_vms();
+	return 0;
+}
+
+static int version(struct options *options, char **arguments)
+{
+	(void)options;
+	(void)arguments;
+	puts(FVM_ID);
+	return 0;
+}
+
+static const struct subcommand subcommands[] = {
+    {"run", 2, -1, run, help_run},    {"start", 2, 2, start, help_start},
+    {"exec", 2, -1, exec, help_exec}, {"push", 3, 3, push, help_push},
+    {"pull", 3, 3, pull, help_pull},  {"stop", 1, 1, stop, help_stop},
+    {"ls", 0, 0, list, help_ls},      {"version", 0, 0, version, help_version},
+};
+
+static const struct subcommand *find_subcommand(const char *name)
+{
+	for (size_t i = 0; i < sizeof(subcommands) / sizeof(*subcommands); i++) {
+		if (!strcmp(subcommands[i].name, name))
+			return &subcommands[i];
+	}
+	die("there is no command '%s' (to see all: fvm --help)", name);
+}
+
+static double parse_time_limit(const char *text)
+{
+	char *end;
+	double seconds = strtod(text, &end);
+	if (end == text || *end || !isfinite(seconds) || seconds <= 0)
+		die("-t needs a number of seconds above 0, not '%s'", text);
+	return seconds;
+}
+
+static void add_variable(struct options *options, char *variable)
+{
+	int count = 0;
+	while (options->command.variables[count])
+		count++;
+	if (count == COMMAND_MAX_VARIABLES)
+		die("too many -e: the limit is %d environment variables", COMMAND_MAX_VARIABLES);
+	options->command.variables[count] = variable;
+}
+
+// Returns the arguments after the options.
+static char **parse_options(const struct subcommand *subcommand, struct options *options, int argc,
+			    char **argv)
+{
+	static const struct option long_options[] = {{"help", no_argument, NULL, 'h'}, {0}};
+	int option;
+	optind = 2;
+	// The + stops at the first argument that is not an option: the rest is for the command.
+	while ((option = getopt_long(argc, argv, "+n:t:w:e:q:i:vh", long_options, NULL)) != -1) {
+		switch (option) {
+		case 'n':
+			options->vm.network = optarg;
+			break;
+		case 't':
+			options->time_limit = parse_time_limit(optarg);
+			break;
+		case 'w':
+			options->command.directory = optarg;
+			break;
+		case 'e':
+			add_variable(options, optarg);
+			break;
+		case 'q':
+			options->vm.write_budget = optarg;
+			break;
+		case 'i':
+			options->upload = optarg;
+			break;
+		case 'v':
+			options->vm.show_console = true;
+			break;
+		case 'h':
+			fputs(subcommand->help, stdout);
+			exit(0);
+		default:
+			explain_usage(subcommand);
+		}
+	}
+	return argv + optind;
+}
+
+// If our caller has closed stdin, stdout or stderr, the next file we open would take its place, and
+// we would mistake one for the other.
+static void ensure_standard_files(void)
+{
+	int fd;
+	do {
+		fd = open("/dev/null", O_RDWR);
+	} while (fd >= 0 && fd <= STDERR_FILENO);
+	close(fd);
+}
+
+int main(int argc, char **argv)
+{
+	ensure_standard_files();
+	if (argc < 2) {
+		fputs(help_overview, stderr);
+		return EXIT_FVM_FAILED;
+	}
+	if (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h") || !strcmp(argv[1], "help")) {
+		fputs(help_overview, stdout);
+		return 0;
+	}
+	if (!strcmp(argv[1], "image"))
+		run_image_tool(argv + 1);
+	if (!strcmp(argv[1], "key") && argc == 3) { // not in the help: only fvm-image needs it
+		print_snapshot_key(argv[2]);
+		return 0;
+	}
+
+	static char *variables[COMMAND_MAX_VARIABLES + 1] = {
+	    "HOME=/root",
+	    "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+	    "LANG=C.UTF-8",
+	};
+	struct options options = {
+	    .command = {.variables = variables,
+			.input = STDIN_FILENO,
+			.output = STDOUT_FILENO,
+			.errors = STDERR_FILENO},
+	};
+	const struct subcommand *subcommand = find_subcommand(argv[1]);
+	char **arguments = parse_options(subcommand, &options, argc, argv);
+	int count = argc - (int)(arguments - argv);
+	if (count < subcommand->min_arguments ||
+	    (subcommand->max_arguments >= 0 && count > subcommand->max_arguments))
+		explain_usage(subcommand);
+	return subcommand->run(&options, arguments);
+}

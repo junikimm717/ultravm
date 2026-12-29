@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Snapshots: a running VM saved to a file, to start any number of copies ("clones") from it.
+//
+// The file is sparse. It contains struct snapshot_header, then a struct saved_vcpu for each vCPU,
+// then guest RAM at SNAPSHOT_RAM_OFFSET. Clones map RAM and disks privately, so they share the
+// pages that they do not modify. A snapshot is as trusted as a kernel image: it says which files to
+// open as disks. It only works with the build of fastvm that wrote it, on the same CPU model.
+#pragma once
+#include "guest_memory.h"
+#include "uart.h"
+#include "virtio.h"
+#include "vm.h"
+
+#include <linux/limits.h>
+#include <stdatomic.h>
+
+#define SNAPSHOT_RAM_OFFSET (8ul << 20)
+#define MAX_CHUNKS (1ul << 19) // a chunk is as big as a huge page, so this is 1 TiB
+#define MAX_PAGE_RUNS 65536
+#define MAX_MSRS 512
+#define MAX_XSAVE_SIZE 16384
+
+struct msr_list {
+	struct kvm_msrs header;
+	struct kvm_msr_entry entries[MAX_MSRS];
+};
+
+struct cpuid_list {
+	struct kvm_cpuid2 header;
+	struct kvm_cpuid_entry2 entries[MAX_CPUID_ENTRIES];
+};
+
+struct saved_vcpu {
+	struct kvm_regs regs;
+	struct kvm_sregs sregs;
+	struct kvm_debugregs debugregs;
+	struct kvm_xcrs xcrs;
+	struct kvm_lapic_state lapic;
+	struct kvm_mp_state mp_state;
+	struct kvm_vcpu_events events;
+	struct msr_list msrs;
+	uint8_t xsave[MAX_XSAVE_SIZE];
+	struct cpuid_list cpuid;
+};
+
+struct saved_disk {
+	char path[PATH_MAX];
+	int64_t size, modified_sec, modified_nsec; // to notice when the file has changed
+};
+
+// Consecutive pages that clones use when they start
+struct page_run {
+	uint32_t first_page;
+	uint32_t count : 31;
+	uint32_t is_written : 1;
+};
+
+struct snapshot_header {
+	char magic[16];
+	char build[48];
+	uint64_t layout; // depends on the sizes of these structures
+	uint64_t ram_size;
+	uint64_t tsc, tsc_khz;
+	int vcpu_count;
+	struct kvm_clock_data clock;
+	struct kvm_irqchip irqchips[3];
+	struct device_table devices;
+	struct saved_disk disks[MAX_DEVICES]; // same index as in the table of devices
+	struct uart_registers uart;
+	uint8_t cmos_index;
+	bool channel_port_ready, channel_may_accept;
+	struct cpuid_list host_cpuid;
+	uint8_t chunk_present[MAX_CHUNKS / 8]; // one bit each; the others are all zero
+	// The working set, filled in by a training run (-W). Last because it is big and usually
+	// empty.
+	uint32_t page_run_count;
+	struct page_run page_runs[MAX_PAGE_RUNS];
+};
+
+struct snapshot {
+	int fd;                // the file that is being written, or -1
+	atomic_bool requested; // the guest has asked for it to be saved
+	atomic_bool is_saving; // a vCPU is doing that
+	struct snapshot_header *header;
+	struct saved_vcpu *vcpus;
+};
+extern struct snapshot snapshot;
+
+// ---- the file (snapshot_file.c)
+
+void snapshot_allocate_header(void);
+void snapshot_allocate_vcpus(void);
+void snapshot_write(const void *data, size_t size, uint64_t offset);
+bool snapshot_has_chunk(uint64_t chunk);
+void snapshot_mark_valid(void); // write the magic number, last of all
+void snapshot_open(const char *path, bool writable);
+uint64_t ram_chunk_count(void);
+
+// ---- saving (snapshot_save.c)
+
+// Remember the path of a disk for clones.
+void snapshot_remember_disk(int device_index, const char *path);
+
+// Prepare what has to be done before entering the sandbox.
+void snapshot_prepare_saving(const char *path);
+
+// Save the VM and exit. Runs on the vCPU that asked for it. The guest has parked the others.
+__attribute__((noreturn)) void snapshot_save(int requesting_vcpu);
+
+// ---- restoring (snapshot_restore.c)
+
+struct restored_connections {
+	char *const *disks; // replace the paths in the snapshot, in the same order
+	int disk_count;
+	char *network;       // as for -n, or null
+	const char *channel; // as for -x, or null
+};
+void snapshot_restore_devices(const struct restored_connections *connections);
+void snapshot_check_cpu(void);
+void snapshot_map_ram(void);
+void snapshot_restore_vcpus(void);
+
+// What the guest reads after it was resumed, to become different from the other clones: first a
+// random seed, then the time. Every word is handed out only once.
+uint32_t snapshot_next_resume_word(void);

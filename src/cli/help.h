@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// The help texts of fvm. Those of "fvm image" are in fvm-image.
+#pragma once
+
+extern const char help_overview[];
+extern const char help_run[];
+extern const char help_start[];
+extern const char help_exec[];
+extern const char help_push[];
+extern const char help_pull[];
+extern const char help_stop[];
+extern const char help_ls[];
+extern const char help_version[];

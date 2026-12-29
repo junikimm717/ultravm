@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// The disks of the VM.
+#pragma once
+#include "virtio.h"
+
+// Private copies keep what the guest writes in host memory, so all disks share a budget for that.
+// Beyond it, writes fail with an I/O error.
+struct disk_write_budget {
+	uint64_t bytes_left;
+	bool exhaustion_reported;
+};
+extern struct disk_write_budget disk_write_budget;
+
+// `specification` is PATH[,ro][,cow]. The options are cut off, which leaves the path.
+void virtio_blk_add(char *specification);
+
+// Make the disk writable for the guest without changing the image.
+void virtio_blk_use_private_copy(struct virtio_device *device);
+
+uint32_t virtio_blk_read_config(const struct virtio_device *device, uint32_t offset);
+
+// Handle all waiting requests. The caller holds the lock of the device.
+void virtio_blk_process(struct virtio_device *device);

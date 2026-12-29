@@ -1,0 +1,227 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Linux configuration of the guest: the changes to x86_64_defconfig.
+#
+# Two rules: keep every feature that programs can see, and leave out hardware that this VM does not
+# have. scripts/build-kernel.sh fails if an option here does not end up in the final configuration.
+
+CONFIG_LOCALVERSION="-fastboot"
+# CONFIG_LOCALVERSION_AUTO is not set
+
+### Running under KVM
+
+CONFIG_HYPERVISOR_GUEST=y
+CONFIG_PARAVIRT=y
+CONFIG_KVM_GUEST=y
+# The entry point that lets a VMM start an uncompressed vmlinux directly, without firmware
+CONFIG_PVH=y
+
+### Devices that fastvm provides
+
+# There is no bus to discover devices on. fastvm lists them on the kernel command line.
+CONFIG_VIRTIO_MENU=y
+CONFIG_VIRTIO_MMIO=y
+CONFIG_VIRTIO_MMIO_CMDLINE_DEVICES=y
+CONFIG_VIRTIO_BLK=y
+CONFIG_VIRTIO_NET=y
+CONFIG_VIRTIO_CONSOLE=y
+
+# One serial port. Probing for more costs time.
+CONFIG_SERIAL_8250=y
+CONFIG_SERIAL_8250_CONSOLE=y
+CONFIG_SERIAL_8250_NR_UARTS=1
+CONFIG_SERIAL_8250_RUNTIME_UARTS=1
+# CONFIG_SERIAL_8250_EXTENDED is not set
+
+### Virtio devices that fastvm does not provide, but other VMMs do
+
+CONFIG_VIRTIO_FS=y
+CONFIG_VSOCKETS=y
+CONFIG_VIRTIO_VSOCKETS=y
+CONFIG_HW_RANDOM=y
+CONFIG_HW_RANDOM_VIRTIO=y
+
+### Snapshots
+
+# The driver from kernel/patches. It needs VMGENID for the notification that a VM was cloned.
+CONFIG_VIRT_DRIVERS=y
+CONFIG_VMGENID=y
+CONFIG_FASTVM_SNAPSHOT=y
+
+### Boot time that does not depend on the amount of RAM (see the struct page patch)
+
+CONFIG_DEFERRED_STRUCT_PAGE_INIT=y
+CONFIG_DEFERRED_STRUCT_PAGE_INIT_LAZY=y
+# The lazy initialisation supports neither of these, and a small VM needs neither
+# CONFIG_MEMORY_HOTPLUG is not set
+# CONFIG_NUMA is not set
+# Address space kept free for hotplugged RAM, in TB
+CONFIG_RANDOMIZE_MEMORY_PHYSICAL_PADDING=0x1
+
+### Starting userspace
+
+CONFIG_BLK_DEV_INITRD=y
+CONFIG_DEVTMPFS=y
+CONFIG_DEVTMPFS_MOUNT=y
+
+### What programs expect from Linux. Do not remove anything here to save time or space.
+
+CONFIG_SMP=y
+CONFIG_MODULES=y
+CONFIG_BINFMT_MISC=y
+# 32-bit programs
+CONFIG_IA32_EMULATION=y
+CONFIG_X86_IOPL_IOPERM=y
+
+# Containers
+CONFIG_NAMESPACES=y
+CONFIG_USER_NS=y
+CONFIG_CGROUPS=y
+CONFIG_MEMCG=y
+CONFIG_BLK_CGROUP=y
+CONFIG_CGROUP_SCHED=y
+CONFIG_CFS_BANDWIDTH=y
+CONFIG_CGROUP_PIDS=y
+CONFIG_CGROUP_FREEZER=y
+CONFIG_CGROUP_DEVICE=y
+CONFIG_CGROUP_CPUACCT=y
+CONFIG_CGROUP_BPF=y
+CONFIG_CPUSETS=y
+
+# System calls that are optional in Linux
+CONFIG_BPF_SYSCALL=y
+CONFIG_BPF_JIT=y
+CONFIG_IO_URING=y
+CONFIG_AIO=y
+CONFIG_FANOTIFY=y
+CONFIG_USERFAULTFD=y
+CONFIG_MEMFD_CREATE=y
+CONFIG_SECCOMP=y
+CONFIG_KEYS=y
+CONFIG_PERF_EVENTS=y
+CONFIG_CHECKPOINT_RESTORE=y
+
+# Memory
+CONFIG_HUGETLBFS=y
+CONFIG_TRANSPARENT_HUGEPAGE=y
+
+# File systems
+CONFIG_EXT4_FS=y
+CONFIG_EXT4_FS_POSIX_ACL=y
+CONFIG_TMPFS=y
+CONFIG_TMPFS_POSIX_ACL=y
+CONFIG_TMPFS_XATTR=y
+CONFIG_OVERLAY_FS=y
+CONFIG_FUSE_FS=y
+CONFIG_SQUASHFS=y
+CONFIG_SQUASHFS_ZSTD=y
+CONFIG_EROFS_FS=y
+
+# Networking, including what container runtimes and VPNs set up
+CONFIG_PACKET=y
+CONFIG_UNIX=y
+CONFIG_INET=y
+CONFIG_IPV6=y
+CONFIG_TUN=y
+CONFIG_VETH=y
+CONFIG_BRIDGE=y
+CONFIG_NETFILTER=y
+CONFIG_NF_TABLES=y
+CONFIG_NF_TABLES_INET=y
+CONFIG_NFT_COMPAT=y
+CONFIG_NFT_NAT=y
+CONFIG_NFT_MASQ=y
+CONFIG_NFT_CT=y
+
+# Sandboxes that programs set up for themselves
+CONFIG_SECURITY=y
+CONFIG_SECURITY_LANDLOCK=y
+CONFIG_LSM="landlock"
+
+# /proc/config.gz
+CONFIG_IKCONFIG=y
+CONFIG_IKCONFIG_PROC=y
+
+### Hardware that this VM does not have
+
+# Most of the switches below only exist with EXPERT
+CONFIG_EXPERT=y
+
+# Buses and firmware
+# CONFIG_PCI is not set
+# CONFIG_ACPI is not set
+# CONFIG_PNP is not set
+# CONFIG_EFI is not set
+# CONFIG_PCCARD is not set
+# CONFIG_USB_SUPPORT is not set
+# CONFIG_I2C is not set
+# CONFIG_IOMMU_SUPPORT is not set
+
+# Storage. Virtio disks do not need SCSI.
+# CONFIG_ATA is not set
+# CONFIG_SCSI is not set
+# CONFIG_MD is not set
+
+# Network cards
+# CONFIG_ETHERNET is not set
+# CONFIG_PHYLIB is not set
+# CONFIG_WIRELESS is not set
+# CONFIG_CFG80211 is not set
+# CONFIG_WLAN is not set
+# CONFIG_RFKILL is not set
+# CONFIG_NETCONSOLE is not set
+# Without a hardware clock this is no loss, and its packet classifier compiles a BPF program at boot
+# CONFIG_PTP_1588_CLOCK is not set
+
+# Screen, sound, keyboard and mouse
+# CONFIG_DRM is not set
+# CONFIG_FB is not set
+# CONFIG_AGP is not set
+# CONFIG_VT is not set
+# CONFIG_SOUND is not set
+# CONFIG_PCSPKR_PLATFORM is not set
+# CONFIG_HID is not set
+# CONFIG_HID_SUPPORT is not set
+# CONFIG_SERIO is not set
+# CONFIG_INPUT_KEYBOARD is not set
+# CONFIG_INPUT_MOUSE is not set
+# CONFIG_INPUT_JOYSTICK is not set
+# CONFIG_INPUT_TABLET is not set
+# CONFIG_INPUT_TOUCHSCREEN is not set
+# CONFIG_INPUT_MISC is not set
+
+# Clocks, sensors and power management, which are the host's business
+# CONFIG_HPET is not set
+# CONFIG_RTC_CLASS is not set
+# CONFIG_NVRAM is not set
+# CONFIG_HWMON is not set
+# CONFIG_THERMAL is not set
+# CONFIG_SUSPEND is not set
+# CONFIG_HIBERNATION is not set
+# CONFIG_X86_MCE is not set
+# CONFIG_X86_CHECK_BIOS_CORRUPTION is not set
+
+### Features that a throw-away VM has no use for
+
+# CONFIG_NFS_FS is not set
+# CONFIG_PROFILING is not set
+# CONFIG_KEXEC is not set
+# CONFIG_KEXEC_FILE is not set
+# CONFIG_CRASH_DUMP is not set
+# CONFIG_MODULE_SIG is not set
+# CONFIG_SYSTEM_TRUSTED_KEYRING is not set
+# Loop devices are still created on demand, through /dev/loop-control
+CONFIG_BLK_DEV_LOOP_MIN_COUNT=0
+# Only useful on Skylake, and only with retbleed=stuff. All other CPU mitigations stay on.
+# CONFIG_MITIGATION_CALL_DEPTH_TRACKING is not set
+
+### Debugging aids. EXPERT turns some of them on.
+
+# CONFIG_DEBUG_WX is not set
+# CONFIG_DEBUG_DEVRES is not set
+# CONFIG_DEBUG_STACK_USAGE is not set
+# CONFIG_DEBUG_BOOT_PARAMS is not set
+# CONFIG_DEBUG_ENTRY is not set
+# CONFIG_CGROUP_DEBUG is not set
+# CONFIG_KALLSYMS_ALL is not set
+# CONFIG_EARLY_PRINTK_DBGP is not set
+# CONFIG_PROVIDE_OHCI1394_DMA_INIT is not set

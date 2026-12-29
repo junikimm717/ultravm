@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""fvm-image: builds, exports and imports the disk images of fvm. People run it as "fvm image".
+
+This file has the commands. The modules image_*.py next to it do the work. An image NAME consists
+of these files in the image directory:
+  NAME.ext4    the disk, which works on any machine
+  NAME.recipe  what it was built from, and how much memory and how many CPUs its VMs get
+  NAME.snap    a VM that has booted from the disk, for this build of fvm on this kind of CPU
+  NAME.key     what NAME.snap was made for, see src/cli/image.c
+  NAME.lock    held while any of these is being changed. Stays when the image is deleted
+"""
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+sys.dont_write_bytecode = True  # leave no __pycache__ in the installation
+# Python does this by itself, but not if PYTHONSAFEPATH is set.
+sys.path.insert(0, str(Path(__file__).absolute().parent))
+
+from image_common import DOWNLOAD_TIMEOUT, IMAGES, die, run, say, sha256_of  # noqa: E402
+from image_disk import (  # noqa: E402
+    Image,
+    base_files,
+    check_filesystem,
+    copy_disk,
+    make_snapshot,
+    read_recipe,
+    run_setup,
+    unpack_base,
+)
+from image_download import fetch_layers, write_initramfs  # noqa: E402
+
+
+def build(options):
+    image = Image(options.name)
+    recipe_file = options.recipe_dir / "recipe"
+    recipe = read_recipe(recipe_file)
+    if "base" not in recipe:
+        die(f"{recipe_file}: base is missing, such as docker.io/library/debian@sha256:...")
+    if not shutil.which("passt"):
+        die("building needs passt, which gives the VM network access; please install it")
+    extra_files = base_files(options.recipe_dir)
+    with tempfile.TemporaryDirectory(dir=IMAGES) as directory:
+        work = Path(directory)
+        say(f"fetching {recipe['base']}")
+        write_initramfs(work / "base.cpio", fetch_layers(recipe["base"]), extra_files)
+        unpack_base(work / "disk", recipe["size"], work / "base.cpio")
+        run_setup(work / "disk", recipe)
+        shutil.copyfile(recipe_file, work / "recipe")
+        image.replace(work / "disk", work / "recipe")
+    make_snapshot(image)
+
+
+def export_image(options):
+    image = Image(options.name)
+    image.must_exist()
+    with tempfile.TemporaryDirectory(dir=IMAGES) as directory:
+        work = Path(directory)
+        with image.locked():
+            copy_disk(image.disk, work / "copy")
+            shutil.copyfile(image.recipe, work / "recipe")
+        if not check_filesystem(work / "copy"):
+            die(f"{image.disk} is damaged; build or import the image again")
+        # Copies only the blocks that are in use, so that deleted files are not in the export.
+        run("e2image", "-ra", work / "copy", work / "image.ext4", stderr=subprocess.DEVNULL)
+        archive = ["-cf", options.file.absolute(), "recipe", "image.ext4"]
+        compression = "--use-compress-program=zstd -T0 -10"
+        run("tar", "-C", work, "-S", "--owner=0", "--group=0", compression, *archive)
+    print(f"{sha256_of(options.file)}  {options.file}")
+
+
+def download(url, path):
+    say(f"downloading {url}")
+    with (
+        urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT) as response,
+        open(path, "wb") as file,
+    ):
+        shutil.copyfileobj(response, file)
+
+
+def check_import(path, expected):
+    actual = sha256_of(path)
+    if expected is None:
+        say(f"sha256 {actual} (not checked, as you gave none to compare it with)")
+    elif actual != expected.lower():
+        die(f"wrong checksum: the file has {actual}, expected {expected}")
+
+
+def import_image(options):
+    image = Image(options.name)
+    with tempfile.TemporaryDirectory(dir=IMAGES) as directory:
+        work = Path(directory)
+        archive = options.source
+        if re.match(r"https?://", archive):
+            archive = work / "download"
+            download(options.source, archive)
+        check_import(archive, options.sha256)
+        unpack = ["--no-same-owner", "--use-compress-program=zstd", "-xf", archive]
+        run("tar", "-C", work, *unpack, "recipe", "image.ext4")
+        for path in (work / "recipe", work / "image.ext4"):
+            if path.is_symlink() or not path.is_file():
+                die(f"{options.source} is not an image that fvm has exported")
+        read_recipe(work / "recipe")
+        image.replace(work / "image.ext4", work / "recipe")
+    make_snapshot(image)
+
+
+def snap(options):
+    image = Image(options.name)
+    make_snapshot(image, even_if_current=not options.if_needed)
+
+
+def list_images(_options):
+    if not IMAGES.is_dir():
+        return
+    for disk in sorted(IMAGES.glob("*.ext4")):
+        image = Image(disk.name.removesuffix(".ext4"))
+        megabytes = disk.stat().st_blocks * 512 >> 20
+        state = "ready" if image.key.exists() else "snapshot will be made on first use"
+        print(f"{image.name}\t{megabytes} MB\t{state}")
+
+
+def remove(options):
+    image = Image(options.name)
+    image.must_exist()
+    with image.locked():
+        image.remove_snapshot()
+        image.disk.unlink(missing_ok=True)
+        image.recipe.unlink(missing_ok=True)
+
+
+# ---- Command line
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        """Exit with 1 like after any other error, where argparse would use 2."""
+        self.print_usage(sys.stderr)
+        die(f"{message}\nFor more: {self.prog} --help")
+
+
+def add_command(commands, name, function, summary, details=""):
+    command = commands.add_parser(name, help=summary, description=f"{summary}. {details}")
+    command.set_defaults(function=function)
+    return command
+
+
+def add_build_command(commands):
+    command = add_command(
+        commands,
+        "build",
+        build,
+        "Build an image from a recipe",
+        "Downloads a container image, unpacks it to a disk, and runs setup.sh in a VM that has "
+        "internet access. An existing image of that name is replaced if all of this succeeds.",
+    )
+    command.add_argument("name", metavar="NAME", help="what to call the image")
+    command.add_argument(
+        "recipe_dir",
+        metavar="RECIPE_DIR",
+        type=Path,
+        help="directory with the files recipe (lines like KEY = VALUE; the keys are base, such "
+        "as docker.io/library/debian@sha256:..., size, memory in MiB, and cpus), setup.sh "
+        "(installs what the image needs), and optionally warm.sh (runs before the snapshot is "
+        "taken, so that what it loads is in memory in every VM)",
+    )
+
+
+def add_export_and_import_commands(commands):
+    command = add_command(
+        commands,
+        "export",
+        export_image,
+        "Pack an image into a file for other machines",
+        "Prints the file's SHA-256 checksum, which 'fvm image import' can check.",
+    )
+    command.add_argument("name", metavar="NAME", help="the image to export")
+    command.add_argument("file", metavar="FILE", type=Path, help="the file to write")
+
+    command = add_command(
+        commands,
+        "import",
+        import_image,
+        "Add an image that was exported",
+        "An existing image of that name is replaced.",
+    )
+    command.add_argument("name", metavar="NAME", help="what to call the image")
+    command.add_argument("source", metavar="FILE_OR_URL", help="the exported file, or its address")
+    command.add_argument(
+        "sha256",
+        metavar="SHA256",
+        nargs="?",
+        help="refuse the file if it does not have this checksum",
+    )
+
+
+def add_snap_command(commands):
+    command = add_command(
+        commands,
+        "snap",
+        snap,
+        "Make the snapshot of an image again",
+        "Normally this happens by itself when it is necessary, for example after an update.",
+    )
+    command.add_argument("name", metavar="NAME", help="the image")
+    command.add_argument(
+        "--if-needed", action="store_true", help="do nothing if the snapshot is up to date"
+    )
+
+
+def parse_arguments():
+    parser = Parser(
+        prog="fvm image",
+        description="Manages images: the disks that VMs start from, with a snapshot for each.",
+        epilog="For the arguments of a command: fvm image COMMAND --help",
+    )
+    commands = parser.add_subparsers(title="commands", metavar="COMMAND", required=True)
+    add_build_command(commands)
+    add_export_and_import_commands(commands)
+    add_snap_command(commands)
+    add_command(commands, "ls", list_images, "List the images")
+    command = add_command(commands, "rm", remove, "Delete an image")
+    command.add_argument("name", metavar="NAME", help="the image to delete")
+    return parser.parse_args()
+
+
+def main():
+    os.environ["PATH"] += ":/usr/sbin:/sbin"  # where some distributions keep mke2fs and others
+    options = parse_arguments()
+    try:
+        options.function(options)
+    except urllib.error.URLError as error:
+        die(f"download failed: {error}")
+    except OSError as error:
+        die(f"{error.filename}: {error.strerror}" if error.filename else str(error))
+
+
+if __name__ == "__main__":
+    main()

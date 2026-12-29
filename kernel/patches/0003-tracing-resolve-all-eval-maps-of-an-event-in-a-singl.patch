@@ -1,0 +1,249 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fvm developers <fvm@localhost>
+Date: Mon, 28 Dec 2026 14:53:05 -0500
+Subject: [PATCH] tracing: resolve all eval maps of an event in a single pass
+
+trace_event_update_all() replaces the names of enums and sizeof() expressions
+in the format of every trace event. It walks the whole format string once for
+every eval map of the event's system. For systems with many maps that means
+hundreds of passes over the same text, nearly all of which find nothing. In a
+VM on a Ryzen 5 3600 this takes about 15 ms of the boot.
+
+Walk every format once instead, and look up each identifier among the maps of
+the system. A small bitmap of the hashes of all map names rejects nearly all
+words without looking at a map.
+
+As a side effect the text that was put in for one map is no longer searched
+for the names of the others. Eval maps are replaced by numbers, so there is
+nothing to find in it.
+---
+ kernel/trace/trace_events.c | 145 +++++++++++++++++++++---------------
+ 1 file changed, 87 insertions(+), 58 deletions(-)
+
+diff --git a/kernel/trace/trace_events.c b/kernel/trace/trace_events.c
+index 918700f3f..4dbff5160 100644
+--- a/kernel/trace/trace_events.c
++++ b/kernel/trace/trace_events.c
+@@ -3458,12 +3458,77 @@ static char *eval_replace(char *ptr, struct trace_eval_map *map, int len)
+ 	return ptr + elen;
+ }
+ 
++/*
++ * The eval maps that apply to one trace system. @filter has a bit set for the
++ * hash of the leading identifier of every eval_string, so nearly all words of a
++ * format are rejected without looking at the maps at all.
++ */
++struct eval_map_set {
++	struct trace_eval_map	**map;
++	int			first, last;	/* map[] range to search */
++	const char		*system;
++	DECLARE_BITMAP(filter, 1024);
++};
++
++static unsigned int eval_ident_hash(const char *s)
++{
++	unsigned int h = 0;
++
++	while (isalnum(*s) || *s == '_')
++		h = h * 31 + *s++;
++	return h % 1024;
++}
++
++static void eval_map_set_init(struct eval_map_set *set, const char *system,
++			      struct trace_eval_map **map, int len)
++{
++	int i;
++
++	set->map = map;
++	set->first = len;
++	set->last = 0;
++	set->system = system;
++	bitmap_zero(set->filter, 1024);
++	for (i = 0; i < len; i++) {
++		if (map[i]->system != system)
++			continue;
++		__set_bit(eval_ident_hash(map[i]->eval_string), set->filter);
++		set->first = min(set->first, i);
++		set->last = i + 1;
++	}
++}
++
++/* Find the map whose eval_string is the complete word at @ptr. */
++static struct trace_eval_map *eval_map_find(struct eval_map_set *set,
++					    const char *ptr, int *lenp)
++{
++	const char *str;
++	int i, len;
++
++	if (!test_bit(eval_ident_hash(ptr), set->filter))
++		return NULL;
++
++	for (i = set->first; i < set->last; i++) {
++		if (set->map[i]->system != set->system)
++			continue;
++		str = set->map[i]->eval_string;
++		for (len = 0; str[len] && str[len] == ptr[len]; len++)
++			;
++		if (!str[len] && !isalnum(ptr[len]) && ptr[len] != '_') {
++			*lenp = len;
++			return set->map[i];
++		}
++	}
++	return NULL;
++}
++
+ static void update_event_printk(struct trace_event_call *call,
+-				struct trace_eval_map *map)
++				struct eval_map_set *set)
+ {
+ 	char *ptr;
+ 	int quote = 0;
+-	int len = strlen(map->eval_string);
++	struct trace_eval_map *map;
++	int len;
+ 
+ 	for (ptr = call->print_fmt; *ptr; ptr++) {
+ 		if (*ptr == '\\') {
+@@ -3494,12 +3559,14 @@ static void update_event_printk(struct trace_event_call *call,
+ 			continue;
+ 		}
+ 		if (isalpha(*ptr) || *ptr == '_') {
+-			if (strncmp(map->eval_string, ptr, len) == 0 &&
+-			    !isalnum(ptr[len]) && ptr[len] != '_') {
++			map = eval_map_find(set, ptr, &len);
++			if (map) {
+ 				ptr = eval_replace(ptr, map, len);
+ 				/* enum/sizeof string smaller than value */
+ 				if (WARN_ON_ONCE(!ptr))
+ 					return;
++				if (!*ptr)
++					break;
+ 				/*
+ 				 * No need to decrement here, as eval_replace()
+ 				 * returns the pointer to the character passed
+@@ -3603,14 +3670,11 @@ static char *sanitize_field_type(const char *type)
+ 	return ret;
+ }
+ 
+-static char *find_replacable_eval(const char *type, const char *eval_string,
+-				  int len)
++static char *find_replacable_eval(const char *type, struct eval_map_set *set,
++				  struct trace_eval_map **map, int *len)
+ {
+ 	char *ptr;
+ 
+-	if (!eval_string)
+-		return NULL;
+-
+ 	ptr = strchr(type, '[');
+ 	if (!ptr)
+ 		return NULL;
+@@ -3619,19 +3683,17 @@ static char *find_replacable_eval(const char *type, const char *eval_string,
+ 	if (!isalpha(*ptr) && *ptr != '_')
+ 		return NULL;
+ 
+-	if (strncmp(eval_string, ptr, len) != 0)
+-		return NULL;
+-
+-	return ptr;
++	*map = eval_map_find(set, ptr, len);
++	return *map ? ptr : NULL;
+ }
+ 
+ static void update_event_fields(struct trace_event_call *call,
+-				struct trace_eval_map *map)
++				struct eval_map_set *set)
+ {
+ 	struct ftrace_event_field *field;
+-	const char *eval_string = NULL;
++	struct trace_eval_map *map;
+ 	struct list_head *head;
+-	int len = 0;
++	int len;
+ 	char *ptr;
+ 	char *str;
+ 
+@@ -3639,18 +3701,13 @@ static void update_event_fields(struct trace_event_call *call,
+ 	if (call->flags & TRACE_EVENT_FL_DYNAMIC)
+ 		return;
+ 
+-	if (map) {
+-		eval_string = map->eval_string;
+-		len = strlen(map->eval_string);
+-	}
+-
+ 	head = trace_get_fields(call);
+ 	list_for_each_entry(field, head, link) {
+ 		str = sanitize_field_type(field->type);
+ 		if (!str)
+ 			return;
+ 
+-		ptr = find_replacable_eval(str, eval_string, len);
++		ptr = find_replacable_eval(str, set, &map, &len);
+ 		if (ptr) {
+ 			if (str == field->type) {
+ 				str = kstrdup(field->type, GFP_KERNEL);
+@@ -3687,52 +3744,24 @@ static void update_event_fields(struct trace_event_call *call,
+ void trace_event_update_all(struct trace_eval_map **map, int len, struct module *mod)
+ {
+ 	struct trace_event_call *call, *p;
+-	const char *last_system = NULL;
+-	bool first = false;
+-	bool updated;
+-	int last_i;
+-	int i;
++	static struct eval_map_set set;	/* protected by event_mutex */
+ 
+ 	mutex_lock(&event_mutex);
+ 	down_write(&trace_event_sem);
++	set.system = NULL;
+ 	list_for_each_entry_safe(call, p, &ftrace_events, list) {
+ 
+ 		if (mod && call->module != mod)
+ 			continue;
+ 
+ 		/* events are usually grouped together with systems */
+-		if (!last_system || call->class->system != last_system) {
+-			first = true;
+-			last_i = 0;
+-			last_system = call->class->system;
+-		}
++		if (!set.system || call->class->system != set.system)
++			eval_map_set_init(&set, call->class->system, map, len);
+ 
+-		updated = false;
+-		/*
+-		 * Since calls are grouped by systems, the likelihood that the
+-		 * next call in the iteration belongs to the same system as the
+-		 * previous call is high. As an optimization, we skip searching
+-		 * for a map[] that matches the call's system if the last call
+-		 * was from the same system. That's what last_i is for. If the
+-		 * call has the same system as the previous call, then last_i
+-		 * will be the index of the first map[] that has a matching
+-		 * system.
+-		 */
+-		for (i = last_i; i < len; i++) {
+-			if (call->class->system == map[i]->system) {
+-				/* Save the first system if need be */
+-				if (first) {
+-					last_i = i;
+-					first = false;
+-				}
+-				update_event_printk(call, map[i]);
+-				update_event_fields(call, map[i]);
+-				updated = true;
+-			}
+-		}
+-		/* If not updated yet, update field for sanitizing. */
+-		if (!updated)
+-			update_event_fields(call, NULL);
++		/* One pass per event, however many maps its system has. */
++		if (set.last)
++			update_event_printk(call, &set);
++		update_event_fields(call, &set);
+ 		cond_resched();
+ 	}
+ 	up_write(&trace_event_sem);
+-- 
+2.56.0
+

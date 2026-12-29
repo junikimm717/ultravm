@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fvm developers <fvm@localhost>
+Date: Mon, 28 Dec 2026 14:53:05 -0500
+Subject: [PATCH] lib/string: do not measure the haystack in strstr()
+
+strstr() measures the haystack first, and then calls memcmp() at every
+position. When the needle is found early, or the first characters rarely
+match, most of that work is wasted.
+
+Let strchr() find the positions where the first character matches, and only
+compare there. The end of the haystack is found on the way. strncmp() stops
+at the terminating zero, so nothing is read beyond it.
+---
+ lib/string.c | 14 +++++---------
+ 1 file changed, 5 insertions(+), 9 deletions(-)
+
+diff --git a/lib/string.c b/lib/string.c
+index a3778d5aa..d1186cd88 100644
+--- a/lib/string.c
++++ b/lib/string.c
+@@ -732,18 +732,14 @@ EXPORT_SYMBOL(memscan);
+  */
+ char *strstr(const char *s1, const char *s2)
+ {
+-	size_t l1, l2;
++	size_t len = strlen(s2);
+ 
+-	l2 = strlen(s2);
+-	if (!l2)
++	if (!len)
+ 		return (char *)s1;
+-	l1 = strlen(s1);
+-	while (l1 >= l2) {
+-		l1--;
+-		if (!memcmp(s1, s2, l2))
++	/* Skip to candidates first; most positions do not even match one byte. */
++	for (; (s1 = strchr(s1, *s2)); s1++)
++		if (!strncmp(s1, s2, len))
+ 			return (char *)s1;
+-		s1++;
+-	}
+ 	return NULL;
+ }
+ EXPORT_SYMBOL(strstr);
+-- 
+2.56.0
+

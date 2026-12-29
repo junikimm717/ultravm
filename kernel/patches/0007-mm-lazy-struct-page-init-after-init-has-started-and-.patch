@@ -1,0 +1,628 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fvm developers <fvm@localhost>
+Date: Mon, 28 Dec 2026 14:53:05 -0500
+Subject: [PATCH] mm: lazy struct page init after init has started, and
+ prezeroed boot RAM
+
+Before init starts, the kernel initialises a struct page for every page of
+RAM. In a VM on a Ryzen 5 3600 this takes about 28 ms per GB. The host also has
+to provide the memory for the whole memory map, and a short-lived VM never uses
+most of it.
+
+CONFIG_DEFERRED_STRUCT_PAGE_INIT moves the work to kernel threads, but boot
+still waits for them. Add CONFIG_DEFERRED_STRUCT_PAGE_INIT_LAZY, which does
+not wait:
+
+ - Only the first part of the memory map is initialised early. The unit is
+   32 MB instead of a whole section.
+ - deferred_grow_zone() stays available after boot, so that allocations which
+   need more memory initialise it on demand.
+ - The thread "kbootlate" initialises the rest at low priority after init has
+   been started. It also creates the slab files in sysfs, which nothing
+   during boot needs.
+ - Boot memory that is freed later first initialises the map up to that
+   point. The buddy allocator looks at neighbouring pages, and no range may
+   be initialised twice.
+ - Free memory statistics and the limits derived from them include the pages
+   that are not initialised yet.
+
+The option requires a single node and excludes memory hotplug, page_ext and
+KASAN, which all assume that the memory map is complete.
+
+Also add the parameter memblock.prezeroed. A hypervisor that backs the RAM
+with fresh anonymous memory can pass it to state that free RAM is zero.
+memblock then does not clear its allocations, which would make the host
+provide pages that the guest may never use. Memory that returns to memblock is
+cleared if it may have been written to, so that the promise stays true.
+---
+ fs/file_table.c          |  4 +-
+ include/linux/init.h     |  2 +-
+ include/linux/memblock.h | 10 ++++
+ include/linux/mm.h       |  5 ++
+ include/linux/slab.h     |  1 +
+ init/main.c              | 12 +++++
+ mm/Kconfig               | 11 +++++
+ mm/memblock.c            | 41 ++++++++++++++++-
+ mm/mm_init.c             | 99 ++++++++++++++++++++++++++++++++++------
+ mm/mm_init.h             |  2 +-
+ mm/page_alloc.c          |  3 +-
+ mm/percpu.c              |  5 +-
+ mm/show_mem.c            |  7 ++-
+ mm/slub.c                | 16 +++----
+ 14 files changed, 187 insertions(+), 31 deletions(-)
+
+diff --git a/fs/file_table.c b/fs/file_table.c
+index e2665eaa6..214cedfa4 100644
+--- a/fs/file_table.c
++++ b/fs/file_table.c
+@@ -6,6 +6,7 @@
+  *  Copyright (C) 1997 David S. Miller (davem@caip.rutgers.edu)
+  */
+ 
++#include <linux/memblock.h>
+ #include <linux/string.h>
+ #include <linux/slab.h>
+ #include <linux/file.h>
+@@ -659,7 +660,8 @@ void __init files_maxfiles_init(void)
+ {
+ 	unsigned long n;
+ 	unsigned long nr_pages = totalram_pages();
+-	unsigned long memreserve = (nr_pages - nr_free_pages()) * 3/2;
++	unsigned long memreserve = (nr_pages - nr_free_pages() -
++				    nr_deferred_pages()) * 3/2;
+ 
+ 	memreserve = min(memreserve, nr_pages - 1);
+ 	n = ((nr_pages - memreserve) * (PAGE_SIZE / 1024)) / 10;
+diff --git a/include/linux/init.h b/include/linux/init.h
+index 6326c61e2..009114e4d 100644
+--- a/include/linux/init.h
++++ b/include/linux/init.h
+@@ -78,7 +78,7 @@
+ 
+ #define __exit          __section(".exit.text") __exitused __cold notrace
+ 
+-#ifdef CONFIG_MEMORY_HOTPLUG
++#if defined(CONFIG_MEMORY_HOTPLUG) || defined(CONFIG_DEFERRED_STRUCT_PAGE_INIT_LAZY)
+ #define __meminit
+ #define __meminitdata
+ #define __meminitconst
+diff --git a/include/linux/memblock.h b/include/linux/memblock.h
+index d62db9e77..cb2e04b8f 100644
+--- a/include/linux/memblock.h
++++ b/include/linux/memblock.h
+@@ -129,6 +129,7 @@ int memblock_add_node(phys_addr_t base, phys_addr_t size, int nid,
+ int memblock_add(phys_addr_t base, phys_addr_t size);
+ int memblock_remove(phys_addr_t base, phys_addr_t size);
+ int memblock_phys_free(phys_addr_t base, phys_addr_t size);
++int memblock_phys_free_untouched(phys_addr_t base, phys_addr_t size);
+ int __memblock_reserve(phys_addr_t base, phys_addr_t size, int nid,
+ 		       enum memblock_flags flags);
+ 
+@@ -622,4 +623,13 @@ static inline void memblock_set_kho_scratch_only(void) { }
+ static inline void memblock_clear_kho_scratch_only(void) { }
+ #endif
+ 
++#ifdef CONFIG_DEFERRED_STRUCT_PAGE_INIT_LAZY
++/* Pages that are free, but whose struct pages are not initialised yet. */
++unsigned long nr_deferred_pages(void);
++void deferred_init_until(phys_addr_t end);
++#else
++static inline unsigned long nr_deferred_pages(void) { return 0; }
++static inline void deferred_init_until(phys_addr_t end) { }
++#endif
++
+ #endif /* _LINUX_MEMBLOCK_H */
+diff --git a/include/linux/mm.h b/include/linux/mm.h
+index 64b2c5c40..42b7c54f8 100644
+--- a/include/linux/mm.h
++++ b/include/linux/mm.h
+@@ -4235,6 +4235,11 @@ static inline void show_mem(void)
+ }
+ extern long si_mem_available(void);
+ extern void si_meminfo(struct sysinfo * val);
++#ifdef CONFIG_DEFERRED_STRUCT_PAGE_INIT_LAZY
++void deferred_init_finish(void);
++#else
++static inline void deferred_init_finish(void) { }
++#endif
+ extern void si_meminfo_node(struct sysinfo *val, int nid);
+ 
+ extern __printf(3, 4)
+diff --git a/include/linux/slab.h b/include/linux/slab.h
+index cda126def..9e11735e5 100644
+--- a/include/linux/slab.h
++++ b/include/linux/slab.h
+@@ -1456,6 +1456,7 @@ void kvfree_rcu_barrier_on_cache(struct kmem_cache *s);
+ size_t kmalloc_size_roundup(size_t size);
+ 
+ void __init kmem_cache_init_late(void);
++int slab_late_init(void);
+ void __init kvfree_rcu_init(void);
+ 
+ #endif	/* _LINUX_SLAB_H */
+diff --git a/init/main.c b/init/main.c
+index cd994b674..1965b4dfb 100644
+--- a/init/main.c
++++ b/init/main.c
+@@ -1564,6 +1564,16 @@ void __weak free_initmem(void)
+ 	free_initmem_default(POISON_FREE_INITMEM);
+ }
+ 
++/* Work that userspace may eventually need, but init should not wait for. */
++static int kbootlate(void *unused)
++{
++	set_user_nice(current, 10);
++	deferred_init_finish();
++	set_user_nice(current, 0);
++	slab_late_init();
++	return 0;
++}
++
+ static int __ref kernel_init(void *unused)
+ {
+ 	int ret;
+@@ -1598,6 +1608,8 @@ static int __ref kernel_init(void *unused)
+ 
+ 	rcu_end_inkernel_boot();
+ 
++	kthread_run(kbootlate, NULL, "kbootlate");
++
+ 	do_sysctl_args();
+ 
+ 	if (ramdisk_execute_command) {
+diff --git a/mm/Kconfig b/mm/Kconfig
+index 604c58199..2c9623adf 100644
+--- a/mm/Kconfig
++++ b/mm/Kconfig
+@@ -1171,6 +1171,17 @@ config DEFERRED_STRUCT_PAGE_INIT
+ 	  lifetime of the system until these kthreads finish the
+ 	  initialisation.
+ 
++config DEFERRED_STRUCT_PAGE_INIT_LAZY
++	bool "Finish struct page initialisation after init has started"
++	depends on DEFERRED_STRUCT_PAGE_INIT && !MEMORY_HOTPLUG
++	depends on !NUMA && !PAGE_EXTENSION && !KASAN
++	select ARCH_KEEP_MEMBLOCK
++	help
++	  Do not wait for the deferred part of the memory map before running
++	  init. Allocations that need more memory initialise it on demand, and a
++	  low priority kernel thread does the rest in the background. This makes
++	  boot time independent of the amount of RAM.
++
+ config PAGE_IDLE_FLAG
+ 	bool
+ 	select PAGE_EXTENSION if !64BIT
+diff --git a/mm/memblock.c b/mm/memblock.c
+index 37e6abfcf..fa662fe58 100644
+--- a/mm/memblock.c
++++ b/mm/memblock.c
+@@ -169,6 +169,31 @@ static __refdata struct memblock_type *memblock_memory = &memblock.memory;
+ static int memblock_debug __initdata_memblock;
+ static bool system_has_some_mirror __initdata_memblock;
+ static int memblock_can_resize __initdata_memblock;
++
++/*
++ * Set by hypervisors that hand out RAM which is known to be zero wherever the
++ * memory map says it is free, as mmap() gives them. Clearing it again would
++ * only make the host allocate pages that the guest may never use.
++ */
++static bool memblock_prezeroed __initdata_memblock;
++
++static int __init memblock_prezeroed_setup(char *str)
++{
++	memblock_prezeroed = true;
++	return 0;
++}
++early_param("memblock.prezeroed", memblock_prezeroed_setup);
++
++/* Memory that goes back to memblock may be dirty; keep the promise. */
++static void __init_memblock memblock_rezero(phys_addr_t base, phys_addr_t size)
++{
++	if (!memblock_prezeroed)
++		return;
++	/* Beyond the limit it is not mapped yet, so nobody can have written it. */
++	if (base < memblock.current_limit)
++		memset(phys_to_virt(base), 0,
++		       min(size, memblock.current_limit - base));
++}
+ static int memblock_memory_in_slab __initdata_memblock;
+ static int memblock_reserved_in_slab __initdata_memblock;
+ 
+@@ -899,7 +924,8 @@ static unsigned long __free_reserved_area(phys_addr_t start, phys_addr_t end,
+ {
+ 	unsigned long pages = 0, pfn;
+ 
+-	if (deferred_pages_enabled()) {
++	if (!IS_ENABLED(CONFIG_DEFERRED_STRUCT_PAGE_INIT_LAZY) &&
++	    deferred_pages_enabled()) {
+ 		WARN(1, "Cannot free reserved memory because of deferred initialization of the memory map");
+ 		return 0;
+ 	}
+@@ -948,6 +974,7 @@ unsigned long free_reserved_area(void *start, void *end, int poison, const char
+ 		end_pa = __pa(end - 1) + 1;
+ 	}
+ 
++	deferred_init_until(end_pa);
+ 	if (IS_ENABLED(CONFIG_ARCH_KEEP_MEMBLOCK)) {
+ 		if (start_pa < end_pa)
+ 			memblock_remove_range(&memblock.reserved,
+@@ -986,6 +1013,14 @@ void __init_memblock memblock_free(void *ptr, size_t size)
+  * the buddy allocator.
+  */
+ int __init_memblock memblock_phys_free(phys_addr_t base, phys_addr_t size)
++{
++	if (!slab_is_available())
++		memblock_rezero(base, size);
++	return memblock_phys_free_untouched(base, size);
++}
++
++/* Like memblock_phys_free(), for memory that was never written to. */
++int __init_memblock memblock_phys_free_untouched(phys_addr_t base, phys_addr_t size)
+ {
+ 	phys_addr_t end = base + size - 1;
+ 	int ret = 0;
+@@ -995,6 +1030,8 @@ int __init_memblock memblock_phys_free(phys_addr_t base, phys_addr_t size)
+ 
+ 	kmemleak_free_part_phys(base, size);
+ 
++	if (slab_is_available())
++		deferred_init_until(base + size);
+ 	if (!slab_is_available() || IS_ENABLED(CONFIG_ARCH_KEEP_MEMBLOCK))
+ 		ret = memblock_remove_range(&memblock.reserved, base, size);
+ 
+@@ -1860,7 +1897,7 @@ void * __init memblock_alloc_try_nid(
+ 		     &max_addr, (void *)_RET_IP_);
+ 	ptr = memblock_alloc_internal(size, align,
+ 					   min_addr, max_addr, nid, false);
+-	if (ptr)
++	if (ptr && !memblock_prezeroed)
+ 		memset(ptr, 0, size);
+ 
+ 	return ptr;
+diff --git a/mm/mm_init.c b/mm/mm_init.c
+index 36ec1ef07..cb70b26f4 100644
+--- a/mm/mm_init.c
++++ b/mm/mm_init.c
+@@ -694,6 +694,13 @@ static __meminit void pageblock_migratetype_init_range(unsigned long pfn,
+ #endif
+ 
+ #ifdef CONFIG_DEFERRED_STRUCT_PAGE_INIT
++/* Granularity of deferral; a multiple of MAX_ORDER_NR_PAGES. */
++#ifdef CONFIG_DEFERRED_STRUCT_PAGE_INIT_LAZY
++#define DEFERRED_CHUNK	(SZ_32M >> PAGE_SHIFT)
++#else
++#define DEFERRED_CHUNK	PAGES_PER_SECTION
++#endif
++
+ static inline void pgdat_set_deferred_range(pg_data_t *pgdat)
+ {
+ 	pgdat->first_deferred_pfn = ULONG_MAX;
+@@ -741,8 +748,8 @@ defer_init(int nid, unsigned long pfn, unsigned long end_pfn)
+ 	 * needed until the rest of deferred pages are initialized.
+ 	 */
+ 	nr_initialised++;
+-	if ((nr_initialised > PAGES_PER_SECTION) &&
+-	    (pfn & (PAGES_PER_SECTION - 1)) == 0) {
++	if ((nr_initialised > DEFERRED_CHUNK) &&
++	    (pfn & (DEFERRED_CHUNK - 1)) == 0) {
+ 		NODE_DATA(nid)->first_deferred_pfn = pfn;
+ 		return true;
+ 	}
+@@ -1912,7 +1919,7 @@ unsigned long __init node_map_pfn_alignment(void)
+ }
+ 
+ #ifdef CONFIG_DEFERRED_STRUCT_PAGE_INIT
+-static void __init deferred_free_pages(unsigned long pfn,
++static void __meminit deferred_free_pages(unsigned long pfn,
+ 		unsigned long nr_pages)
+ {
+ 	struct page *page;
+@@ -1953,7 +1960,7 @@ static inline void __init pgdat_init_report_one_done(void)
+  * by performing it only once every MAX_ORDER_NR_PAGES.
+  * Return number of pages initialized.
+  */
+-static unsigned long __init deferred_init_pages(struct zone *zone,
++static unsigned long __meminit deferred_init_pages(struct zone *zone,
+ 		unsigned long pfn, unsigned long end_pfn)
+ {
+ 	int nid = zone_to_nid(zone);
+@@ -1979,7 +1986,7 @@ static unsigned long __init deferred_init_pages(struct zone *zone,
+  * In order to try and improve CPU cache locality we have the loop broken along
+  * max page order boundaries.
+  */
+-static unsigned long __init
++static unsigned long __meminit
+ deferred_init_memmap_chunk(unsigned long start_pfn, unsigned long end_pfn,
+ 			   struct zone *zone, bool can_resched)
+ {
+@@ -2033,7 +2040,7 @@ deferred_page_init_max_threads(const struct cpumask *node_cpumask)
+ }
+ 
+ /* Initialise remaining memory on a node */
+-static int __init deferred_init_memmap(void *data)
++static int __init __maybe_unused deferred_init_memmap(void *data)
+ {
+ 	pg_data_t *pgdat = data;
+ 	const struct cpumask *cpumask = cpumask_of_node(pgdat->node_id);
+@@ -2104,9 +2111,9 @@ static int __init deferred_init_memmap(void *data)
+  * when we grow less than requested, to let the caller decide if there are
+  * enough pages to satisfy the allocation.
+  */
+-bool __init deferred_grow_zone(struct zone *zone, unsigned int order)
++bool __meminit deferred_grow_zone(struct zone *zone, unsigned int order)
+ {
+-	unsigned long nr_pages_needed = SECTION_ALIGN_UP(1 << order);
++	unsigned long nr_pages_needed = ALIGN(1UL << order, DEFERRED_CHUNK);
+ 	pg_data_t *pgdat = zone->zone_pgdat;
+ 	unsigned long first_deferred_pfn = pgdat->first_deferred_pfn;
+ 	unsigned long spfn, epfn, flags;
+@@ -2135,9 +2142,9 @@ bool __init deferred_grow_zone(struct zone *zone, unsigned int order)
+ 	 * be satisfied if the sections are fragmented because of memblock
+ 	 * allocations.
+ 	 */
+-	for (spfn = first_deferred_pfn, epfn = SECTION_ALIGN_UP(spfn + 1);
++	for (spfn = first_deferred_pfn, epfn = ALIGN(spfn + 1, DEFERRED_CHUNK);
+ 	     nr_pages < nr_pages_needed && spfn < zone_end_pfn(zone);
+-	     spfn = epfn, epfn += PAGES_PER_SECTION) {
++	     spfn = epfn, epfn += DEFERRED_CHUNK) {
+ 		nr_pages += deferred_init_memmap_chunk(spfn, epfn, zone, false);
+ 	}
+ 
+@@ -2155,6 +2162,70 @@ bool __init deferred_grow_zone(struct zone *zone, unsigned int order)
+ 	return nr_pages > 0;
+ }
+ 
++#ifdef CONFIG_DEFERRED_STRUCT_PAGE_INIT_LAZY
++static struct zone *deferred_zone(void)
++{
++	pg_data_t *pgdat = NODE_DATA(0);
++
++	/* Only the highest zone is deferred */
++	return pgdat->node_zones + pgdat->nr_zones - 1;
++}
++
++/*
++ * totalram_pages() counts everything memblock had free, managed_pages only
++ * what has reached the buddy allocator.
++ */
++unsigned long nr_deferred_pages(void)
++{
++	unsigned long total, managed = 0;
++	struct zone *zone;
++
++	if (!deferred_pages_enabled())
++		return 0;
++
++	for_each_populated_zone(zone)
++		managed += zone_managed_pages(zone);
++	total = totalram_pages();
++	return total > managed ? total - managed : 0;
++}
++
++/*
++ * Make sure all struct pages below @end are initialised. Needed before boot
++ * memory is handed to the buddy allocator: it will look at buddies, and the
++ * range must not be found free in memblock and be initialised a second time.
++ */
++void deferred_init_until(phys_addr_t end)
++{
++	pg_data_t *pgdat = NODE_DATA(0);
++
++	if (!deferred_pages_enabled())
++		return;
++	end = min(ALIGN(end, MAX_ORDER_NR_PAGES << PAGE_SHIFT),
++		  PFN_PHYS(pgdat_end_pfn(pgdat)));
++	while (PFN_PHYS(READ_ONCE(pgdat->first_deferred_pfn)) < end &&
++	       READ_ONCE(pgdat->first_deferred_pfn) != ULONG_MAX)
++		deferred_grow_zone(deferred_zone(), 0);
++}
++
++/* Runs in a low priority kthread once init has been started. */
++void deferred_init_finish(void)
++{
++	pg_data_t *pgdat = NODE_DATA(0);
++	struct zone *zone;
++
++	while (READ_ONCE(pgdat->first_deferred_pfn) != ULONG_MAX) {
++		deferred_grow_zone(deferred_zone(), 0);
++		cond_resched();
++	}
++	static_branch_disable(&deferred_pages);
++
++	for_each_populated_zone(zone)
++		set_zone_contiguous(zone);
++	/* Watermarks are split between zones by their managed pages. */
++	init_per_zone_wmark_min();
++}
++#endif /* CONFIG_DEFERRED_STRUCT_PAGE_INIT_LAZY */
++
+ #endif /* CONFIG_DEFERRED_STRUCT_PAGE_INIT */
+ 
+ #ifdef CONFIG_CMA
+@@ -2241,7 +2312,7 @@ void __init page_alloc_init_late(void)
+ 	struct zone *zone;
+ 	int nid;
+ 
+-#ifdef CONFIG_DEFERRED_STRUCT_PAGE_INIT
++#if defined(CONFIG_DEFERRED_STRUCT_PAGE_INIT) && !defined(CONFIG_DEFERRED_STRUCT_PAGE_INIT_LAZY)
+ 
+ 	/* There will be num_node_state(N_MEMORY) threads */
+ 	atomic_set(&pgdat_init_n_undone, num_node_state(N_MEMORY));
+@@ -2273,8 +2344,10 @@ void __init page_alloc_init_late(void)
+ 	for_each_node_state(nid, N_MEMORY)
+ 		shuffle_free_memory(NODE_DATA(nid));
+ 
+-	for_each_populated_zone(zone)
+-		set_zone_contiguous(zone);
++	if (!IS_ENABLED(CONFIG_DEFERRED_STRUCT_PAGE_INIT_LAZY)) {
++		for_each_populated_zone(zone)
++			set_zone_contiguous(zone);
++	}
+ 
+ 	/* Initialize page ext after all struct pages are initialized. */
+ 	if (deferred_struct_pages)
+diff --git a/mm/mm_init.h b/mm/mm_init.h
+index 39f75df9b..56539b5a2 100644
+--- a/mm/mm_init.h
++++ b/mm/mm_init.h
+@@ -62,7 +62,7 @@ static inline bool deferred_pages_enabled(void)
+ 	return static_branch_unlikely(&deferred_pages);
+ }
+ 
+-bool __init deferred_grow_zone(struct zone *zone, unsigned int order);
++bool __meminit deferred_grow_zone(struct zone *zone, unsigned int order);
+ #else
+ static inline bool deferred_pages_enabled(void)
+ {
+diff --git a/mm/page_alloc.c b/mm/page_alloc.c
+index 64faef022..135e1d275 100644
+--- a/mm/page_alloc.c
++++ b/mm/page_alloc.c
+@@ -17,6 +17,7 @@
+ #include <linux/stddef.h>
+ #include <linux/mm.h>
+ #include <linux/highmem.h>
++#include <linux/memblock.h>
+ #include <linux/interrupt.h>
+ #include <linux/jiffies.h>
+ #include <linux/compiler.h>
+@@ -5821,7 +5822,7 @@ static unsigned long nr_free_zone_pages(int offset)
+  */
+ unsigned long nr_free_buffer_pages(void)
+ {
+-	return nr_free_zone_pages(gfp_zone(GFP_USER));
++	return nr_free_zone_pages(gfp_zone(GFP_USER)) + nr_deferred_pages();
+ }
+ EXPORT_SYMBOL_GPL(nr_free_buffer_pages);
+ 
+diff --git a/mm/percpu.c b/mm/percpu.c
+index b0a4aa4e8..3ced2eb31 100644
+--- a/mm/percpu.c
++++ b/mm/percpu.c
+@@ -3099,12 +3099,13 @@ int __init pcpu_embed_first_chunk(size_t reserved_size, size_t dyn_size,
+ 		for (i = 0; i < gi->nr_units; i++, ptr += ai->unit_size) {
+ 			if (gi->cpu_map[i] == NR_CPUS) {
+ 				/* unused unit, free whole */
+-				pcpu_fc_free(ptr, ai->unit_size);
++				memblock_phys_free_untouched(__pa(ptr), ai->unit_size);
+ 				continue;
+ 			}
+ 			/* copy and return the unused part */
+ 			memcpy(ptr, __per_cpu_start, ai->static_size);
+-			pcpu_fc_free(ptr + size_sum, ai->unit_size - size_sum);
++			memblock_phys_free_untouched(__pa(ptr + size_sum),
++						     ai->unit_size - size_sum);
+ 		}
+ 	}
+ 
+diff --git a/mm/show_mem.c b/mm/show_mem.c
+index b938cbcd7..47c7a3511 100644
+--- a/mm/show_mem.c
++++ b/mm/show_mem.c
+@@ -5,6 +5,7 @@
+  * Copyright (C) 2008 Johannes Weiner <hannes@saeurebad.de>
+  */
+ 
++#include <linux/memblock.h>
+ #include <linux/blkdev.h>
+ #include <linux/cma.h>
+ #include <linux/cpuset.h>
+@@ -16,6 +17,7 @@
+ #include <linux/vmstat.h>
+ 
+ #include "internal.h"
++#include "mm_init.h"
+ #include "page_alloc.h"
+ #include "swap.h"
+ 
+@@ -45,7 +47,8 @@ long si_mem_available(void)
+ 	 * Estimate the amount of memory available for userspace allocations,
+ 	 * without causing swapping or OOM.
+ 	 */
+-	available = global_zone_page_state(NR_FREE_PAGES) - totalreserve_pages;
++	available = global_zone_page_state(NR_FREE_PAGES) + nr_deferred_pages() -
++		    totalreserve_pages;
+ 
+ 	/*
+ 	 * Not all the page cache can be freed, otherwise the system will
+@@ -77,7 +80,7 @@ void si_meminfo(struct sysinfo *val)
+ {
+ 	val->totalram = totalram_pages();
+ 	val->sharedram = global_node_page_state(NR_SHMEM);
+-	val->freeram = global_zone_page_state(NR_FREE_PAGES);
++	val->freeram = global_zone_page_state(NR_FREE_PAGES) + nr_deferred_pages();
+ 	val->bufferram = nr_blockdev_pages();
+ 	val->totalhigh = totalhigh_pages();
+ 	val->freehigh = nr_free_highpages();
+diff --git a/mm/slub.c b/mm/slub.c
+index fe14332da..d9613987b 100644
+--- a/mm/slub.c
++++ b/mm/slub.c
+@@ -339,8 +339,8 @@ enum track_item { TRACK_ALLOC, TRACK_FREE };
+ 
+ #ifdef SLAB_SUPPORTS_SYSFS
+ static int sysfs_slab_add(struct kmem_cache *);
+-static int __init slab_kset_init(void);
+-static void __init slab_sysfs_process_aliases(void);
++static int slab_kset_init(void);
++static void slab_sysfs_process_aliases(void);
+ #else
+ static inline int sysfs_slab_add(struct kmem_cache *s) { return 0; }
+ static inline int slab_kset_init(void) { return 0; }
+@@ -349,7 +349,7 @@ static inline void slab_sysfs_process_aliases(void) { }
+ 
+ #if defined(CONFIG_DEBUG_FS) && defined(CONFIG_SLUB_DEBUG)
+ static void debugfs_slab_add(struct kmem_cache *);
+-static void __init slab_debugfs_root_init(void);
++static void slab_debugfs_root_init(void);
+ #else
+ static inline void debugfs_slab_add(struct kmem_cache *s) { }
+ static inline void slab_debugfs_root_init(void) { }
+@@ -9944,7 +9944,7 @@ int sysfs_slab_alias(struct kmem_cache *s, const char *name)
+ 	return 0;
+ }
+ 
+-static int __init slab_kset_init(void)
++static int slab_kset_init(void)
+ {
+ 	slab_kset = kset_create_and_add("slab", NULL, kernel_kobj);
+ 	if (!slab_kset) {
+@@ -9955,7 +9955,7 @@ static int __init slab_kset_init(void)
+ 	return 0;
+ }
+ 
+-static void __init slab_sysfs_process_aliases(void)
++static void slab_sysfs_process_aliases(void)
+ {
+ 	int err;
+ 
+@@ -9974,7 +9974,8 @@ static void __init slab_sysfs_process_aliases(void)
+ 
+ #if defined(SLAB_SUPPORTS_SYSFS) || \
+ 	(defined(CONFIG_SLUB_DEBUG) && defined(CONFIG_DEBUG_FS))
+-static int __init slab_late_init(void)
++/* Called from a kthread after init has started; nothing in boot needs this. */
++int slab_late_init(void)
+ {
+ 	struct kmem_cache *s;
+ 	int err;
+@@ -10002,7 +10003,6 @@ static int __init slab_late_init(void)
+ 	mutex_unlock(&slab_mutex);
+ 	return err;
+ }
+-late_initcall(slab_late_init);
+ #endif
+ 
+ #if defined(CONFIG_SLUB_DEBUG) && defined(CONFIG_DEBUG_FS)
+@@ -10201,7 +10201,7 @@ void debugfs_slab_release(struct kmem_cache *s)
+ 	debugfs_lookup_and_remove(s->name, slab_debugfs_root);
+ }
+ 
+-static void __init slab_debugfs_root_init(void)
++static void slab_debugfs_root_init(void)
+ {
+ 	slab_debugfs_root = debugfs_create_dir("slab", NULL);
+ }
+-- 
+2.56.0
+
