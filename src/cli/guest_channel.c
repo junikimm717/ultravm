@@ -18,6 +18,7 @@
 
 #include "../agent/protocol.h"
 #include "fvm.h"
+#include "terminal.h"
 
 // How long a command that ran into its time limit has to report back after we asked to kill it.
 #define KILL_GRACE_SECONDS 2
@@ -27,8 +28,9 @@
 struct conversation {
 	int channel;
 	int input, output, errors;
-	double deadline; // 0 for none
-	bool killed;     // the time limit has passed, and we have asked to kill the command
+	int size_changes; // of our terminal, or -1 if the command does not use it
+	double deadline;  // 0 for none
+	bool killed;      // the time limit has passed, and we have asked to kill the command
 	size_t outgoing_length, outgoing_sent;
 	size_t incoming_length;
 	uint8_t outgoing[COMMAND_MAX_SIZE];
@@ -110,12 +112,21 @@ static void queue_strings(struct conversation *c, char type, char **strings, int
 	}
 }
 
+static void queue_terminal_size(struct conversation *c)
+{
+	struct terminal_size size = terminal_size();
+	_Static_assert(sizeof(size) == TERMINAL_SIZE_BYTES, "see protocol.h");
+	queue_frame(c, FRAME_TERMINAL, &size, sizeof(size));
+}
+
 static void queue_command(struct conversation *c, const struct guest_command *command)
 {
 	queue_strings(c, FRAME_VARIABLE, command->variables, COMMAND_MAX_VARIABLES);
 	if (command->directory)
 		queue_frame(c, FRAME_DIRECTORY, command->directory, strlen(command->directory));
 	queue_strings(c, FRAME_ARGUMENT, command->arguments, COMMAND_MAX_ARGUMENTS);
+	if (command->in_terminal)
+		queue_terminal_size(c);
 	queue_frame(c, FRAME_START, "", 0);
 	if (command->input < 0)
 		queue_frame(c, FRAME_STDIN_END, "", 0);
@@ -222,8 +233,9 @@ static int converse(struct conversation *c)
 	struct pollfd waiting[] = {
 	    {c->channel, POLLIN | (sending ? POLLOUT : 0), 0},
 	    {reading_input ? c->input : -1, POLLIN, 0},
+	    {reading_input ? c->size_changes : -1, POLLIN, 0},
 	};
-	int ready = poll(waiting, 2, poll_timeout(c->deadline));
+	int ready = poll(waiting, 3, poll_timeout(c->deadline));
 	if (ready < 0 && errno != EINTR)
 		return EXIT_FVM_FAILED;
 
@@ -240,6 +252,10 @@ static int converse(struct conversation *c)
 		return EXIT_FVM_FAILED;
 	if (waiting[1].revents)
 		queue_input(c);
+	if (waiting[2].revents) {
+		acknowledge_size_change(c->size_changes);
+		queue_terminal_size(c);
+	}
 	if (waiting[0].revents & (POLLIN | POLLHUP | POLLERR))
 		return receive(c);
 	return STILL_RUNNING;
@@ -252,6 +268,7 @@ int run_in_guest(int channel, const struct guest_command *command)
 	c.input = command->input;
 	c.output = command->output;
 	c.errors = command->errors;
+	c.size_changes = command->in_terminal ? take_over_terminal() : -1;
 	c.deadline = command->deadline;
 	c.killed = false;
 	c.outgoing_length = c.outgoing_sent = c.incoming_length = 0;

@@ -93,6 +93,8 @@ static int start(struct options *options, char **arguments)
 	const char *name = arguments[1];
 	if (options->upload)
 		die("start has no option -i; use fvm push after it");
+	if (options->command.in_terminal)
+		die("start has no option -T; use fvm exec -T after it");
 	struct vm vm = start_named_vm(find_snapshot(arguments[0]), &options->vm, name);
 
 	struct guest_command check = options->command;
@@ -193,6 +195,15 @@ static void add_variable(struct options *options, char *variable)
 	options->command.variables[count] = variable;
 }
 
+// Tells programs in the VM what our terminal can do.
+static void add_terminal_type(struct options *options)
+{
+	static char variable[100];
+	const char *type = getenv("TERM");
+	snprintf(variable, sizeof(variable), "TERM=%s", type && *type ? type : "xterm-256color");
+	add_variable(options, variable);
+}
+
 // Returns the arguments after the options.
 static char **parse_options(const struct subcommand *subcommand, struct options *options, int argc,
 			    char **argv)
@@ -201,13 +212,17 @@ static char **parse_options(const struct subcommand *subcommand, struct options 
 	int option;
 	optind = 2;
 	// The + stops at the first argument that is not an option: the rest is for the command.
-	while ((option = getopt_long(argc, argv, "+n:t:w:e:q:i:vh", long_options, NULL)) != -1) {
+	while ((option = getopt_long(argc, argv, "+n:t:Tw:e:q:i:vh", long_options, NULL)) != -1) {
 		switch (option) {
 		case 'n':
 			options->vm.network = optarg;
 			break;
 		case 't':
 			options->time_limit = parse_time_limit(optarg);
+			break;
+		case 'T':
+			options->command.in_terminal = true;
+			add_terminal_type(options);
 			break;
 		case 'w':
 			options->command.directory = optarg;

@@ -16,6 +16,10 @@
 #define FRAME_ARGUMENT 'A'
 #define FRAME_VARIABLE 'V' // of the environment: NAME=VALUE
 #define FRAME_DIRECTORY 'D'
+// Before FRAME_START: give the command a terminal of this size, instead of pipes. Later: the size
+// has changed. The payload is the number of rows and that of columns, 2 bytes each, little endian.
+#define FRAME_TERMINAL 'T'
+#define TERMINAL_SIZE_BYTES 4
 #define FRAME_START 'X'
 #define FRAME_STDIN 'I'
 #define FRAME_STDIN_END 'i'

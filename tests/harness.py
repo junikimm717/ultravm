@@ -16,6 +16,17 @@ GUESTS = ROOT / "tests/guests"
 IMAGE = "test"
 CONSOLE = "console=ttyS0 quiet reboot=t panic=-1"
 PR_SET_CHILD_SUBREAPER = 36
+CHECKS = []  # what tests/run.py runs, as (name, function)
+
+
+def check(name):
+    """Register a function as a check. It gets a Tester, and raises CheckFailed if it fails."""
+
+    def register(function):
+        CHECKS.append((name, function))
+        return function
+
+    return register
 
 
 class CheckFailed(Exception):

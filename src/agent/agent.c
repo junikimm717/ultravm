@@ -9,6 +9,7 @@
 #include <linux/eventpoll.h>
 
 #include "protocol.h"
+#include "terminal.h"
 
 #define PIPE_SIZE (1 << 20)
 #define DEFAULT_PATH "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -26,7 +27,8 @@ static char *arguments[COMMAND_MAX_ARGUMENTS + 1];
 static char *variables[COMMAND_MAX_VARIABLES + 1];
 static char *directory;
 static unsigned int argument_count, variable_count;
-static char strings[COMMAND_MAX_SIZE]; // what the pointers above point to
+static struct terminal terminal = {-1, -1}; // if it wants one
+static char strings[COMMAND_MAX_SIZE];      // what the pointers above point to
 static unsigned int strings_used;
 
 struct process {
@@ -138,6 +140,8 @@ static void forget_command(void)
 {
 	argument_count = variable_count = strings_used = 0;
 	directory = 0;
+	close_fd(&terminal.ours);
+	close_fd(&terminal.theirs);
 }
 
 static const char *search_path(void)
@@ -183,6 +187,8 @@ static void execute(void)
 static void __attribute__((noreturn)) become_command(int input, int output, int errors)
 {
 	setsid(); // a process group of its own, so that we can kill all of it
+	if (terminal.theirs >= 0)
+		adopt_terminal(terminal.theirs);
 	dup2(input, 0);
 	dup2(output, 1);
 	dup2(errors, 2);
@@ -198,9 +204,29 @@ static void __attribute__((noreturn)) become_command(int input, int output, int 
 	_exit(reason == ENOENT ? 127 : 126);
 }
 
+static struct process start_in_terminal(void)
+{
+	int pid = fork();
+	if (pid == 0)
+		become_command(terminal.theirs, terminal.theirs, terminal.theirs);
+	// Once the command and its children have closed theirs too, we learn that nothing will
+	// follow
+	close_fd(&terminal.theirs);
+	set_fd(terminal.ours, F_SETFL, O_RDWR | O_NONBLOCK);
+	return (struct process){
+	    .pid = pid,
+	    .exit_fd = pid > 0 ? syscall(__NR_pidfd_open, pid, 0) : -1,
+	    .input = dup(terminal.ours),
+	    .output = dup(terminal.ours),
+	    .errors = -1,
+	};
+}
+
 // If this fails, pid is negative.
 static struct process start_process(void)
 {
+	if (terminal.theirs >= 0)
+		return start_in_terminal();
 	int input[2] = {-1, -1}, output[2] = {-1, -1}, errors[2] = {-1, -1};
 	int pid = -1;
 	if (!pipe(input) && !pipe(output) && !pipe(errors))
@@ -234,7 +260,7 @@ static int forward(int *from, char type)
 	if (*from < 0)
 		return 0;
 	ssize_t count = read(*from, buffer + FRAME_HEADER_SIZE, sizeof(buffer) - FRAME_HEADER_SIZE);
-	if (count == 0)
+	if (count == 0 || (count < 0 && errno != EAGAIN)) // a terminal ends with an error
 		close_fd(from);
 	if (count <= 0)
 		return 0;
@@ -268,6 +294,9 @@ static int receive_while_running(struct process *process)
 		break;
 	case FRAME_STDIN_END:
 		close_fd(&process->input);
+		break;
+	case FRAME_TERMINAL:
+		set_terminal_size(terminal.ours, frame + FRAME_HEADER_SIZE, length);
 		break;
 	case FRAME_KILL:
 		kill(-process->pid, SIGKILL);
@@ -420,6 +449,11 @@ static void handle_frame(void)
 		break;
 	case FRAME_DIRECTORY:
 		directory = keep_string(length);
+		break;
+	case FRAME_TERMINAL:
+		if (terminal.ours < 0)
+			terminal = open_terminal();
+		set_terminal_size(terminal.ours, frame + FRAME_HEADER_SIZE, length);
 		break;
 	case FRAME_START:
 		if (argument_count && !run_command())

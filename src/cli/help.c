@@ -6,6 +6,7 @@
 #define COMMAND_OPTIONS \
 	"  -t SECONDS     kill the command after this time; the exit status is then 124.\n" \
 	"                 With fvm run, copying a directory with -i counts as well\n" \
+	"  -T             connect the command to this terminal, for shells and editors\n" \
 	"  -w DIR         run the command in this directory of the VM\n" \
 	"  -e NAME=VALUE  set an environment variable; can be repeated\n"
 

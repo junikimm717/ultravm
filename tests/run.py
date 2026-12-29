@@ -19,13 +19,16 @@ import time
 
 sys.dont_write_bytecode = True  # no __pycache__ next to the sources
 
+import terminal  # noqa: E402, F401 - adds its checks
 from harness import (  # noqa: E402
+    CHECKS,
     GUESTS,
     IMAGE,
     ROOT,
     CheckFailed,
     Tester,
     adopt_orphans,
+    check,
     console,
     expect,
     guest_program,
@@ -37,18 +40,6 @@ from harness import (  # noqa: E402
 )
 
 GATEWAY = "10.0.2.2"  # stands for the host in a VM started with "-n user"
-CHECKS = []
-
-
-def check(name):
-    """Register a function as a check. It gets a Tester, and raises CheckFailed if it fails."""
-
-    def register(function):
-        CHECKS.append((name, function))
-        return function
-
-    return register
-
 
 # Commands in a fresh VM
 
