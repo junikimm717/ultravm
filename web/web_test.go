@@ -179,6 +179,15 @@ func TestTerminalInRealVM(t *testing.T) {
 	if !*withRealVMs {
 		t.Skip("without -args -real")
 	}
+	// Not the images and limits of the user. tests/run.py has its image in the same place.
+	if os.Getenv("FVM_HOME") == "" {
+		home, err := filepath.Abs("../build/test-home")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("FVM_HOME", home)
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	i, err := findInstallation("")
 	if err != nil {
 		t.Fatal(err)
