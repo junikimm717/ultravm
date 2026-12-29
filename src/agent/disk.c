@@ -79,29 +79,45 @@ int prepare_disk(void)
 	return 1;
 }
 
+// Ends the pause of pause_writing() when all others have closed their end of the pipe.
+static void __attribute__((noreturn)) resume_writing_later(int root, int all_closed, int ready)
+{
+	char unused = 0;
+	setsid(); // so that whoever kills the command does not kill us
+	write(ready, &unused, 1);
+	close(ready);
+	read(all_closed, &unused, 1);
+	ioctl(root, FITHAW, 0);
+	_exit(0);
+}
+
 // Nobody can write to the disk from here until the result is closed, also by our end. If we get
 // killed, somebody else has to end that, or the VM would be stuck forever: a process that notices
-// when its end of a pipe is the last one.
+// when its end of a pipe is the last one. It has to be there before the pause begins, because we
+// can also be killed while it does.
 static int pause_writing(void)
 {
-	int ends[2];
+	int ends[2], ready[2]; // of pipes, for reading and for writing
+	char unused;
 	int root = open("/", O_RDONLY, 0);
-	if (root < 0 || pipe(ends) || ioctl(root, FIFREEZE, 0))
+	// One at a time. Our helper has this lock as well, until writing is possible again, so that
+	// it cannot end the pause of somebody else.
+	if (root < 0 || syscall(__NR_flock, root, LOCK_EX) || pipe(ends) || pipe(ready))
 		return -1;
 	int pid = fork();
 	if (pid == 0) {
-		char unused;
-		setsid();
 		close(ends[1]);
-		read(ends[0], &unused, 1);
-		ioctl(root, FITHAW, 0);
-		_exit(0);
+		close(ready[0]);
+		resume_writing_later(root, ends[0], ready[1]);
 	}
-	if (pid < 0)
-		ioctl(root, FITHAW, 0);
 	close(ends[0]);
+	close(ready[1]);
+	int is_paused = pid > 0 && read(ready[0], &unused, 1) == 1 && !ioctl(root, FIFREEZE, 0);
+	int reason = errno;
+	close(ready[0]);
 	close(root);
-	return pid < 0 ? -1 : ends[1];
+	errno = reason;
+	return is_paused ? ends[1] : -1;
 }
 
 static int is_zero(const unsigned char *block)

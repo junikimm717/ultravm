@@ -112,3 +112,23 @@ def check_save_that_is_stopped(test):
             "with a time limit",
         )
         succeeded(execute("sh", "-c", "echo x > /root/x; sync"))
+
+
+@check("fvm save: neither stopping it early nor another one at the same time freezes the VM")
+def check_early_stops_and_two_at_once(test):
+    with builder(test) as execute:
+        succeeded(execute("dd", "if=/dev/urandom", "of=/root/big", "bs=1M", "count=200"))
+        for limit in (0.01, 0.02, 0.03, 0.05, 0.08):  # while it only begins to stop all writing
+            done = test.fvm("save", "-t", limit, "builder", saved(test))
+            expect(done.returncode, 124, f"status after {limit} s: {done.stderr}")
+        names = [saved(test) + suffix for suffix in ("", "-2")]
+        saving = [
+            subprocess.Popen([test.fvm_path, "save", "builder", name], stderr=subprocess.DEVNULL)
+            for name in names
+        ]
+        for process in saving:
+            expect(process.wait(timeout=20), 0, "status of two at once")
+        succeeded(execute("sh", "-c", "echo x > /root/x; sync"))
+        sums = {test.fvm("run", name, "--", "sha256sum", "/root/big").stdout for name in names}
+        expect(sums, {execute("sha256sum", "/root/big").stdout}, "contents of the images")
+        succeeded(test.fvm("image", "rm", names[1]))

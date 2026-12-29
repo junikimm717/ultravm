@@ -171,12 +171,16 @@ static void queue_input(struct conversation *c)
 }
 
 // If the deadline passes while nobody takes the output, the rest of it is lost, and converse()
-// deals with the deadline.
-static int pass_on(struct conversation *c, int fd, const uint8_t *output, size_t length)
+// deals with the deadline. What comes later is dropped as well, or there would be a hole in it.
+static int pass_on(struct conversation *c, int *fd, const uint8_t *output, size_t length)
 {
-	if (write_all(fd, output, length, c->deadline) || errno == ETIMEDOUT)
+	if (*fd < 0 || write_all(*fd, output, length, c->deadline))
 		return STILL_RUNNING;
-	return EXIT_FVM_FAILED;
+	if (errno == ETIMEDOUT) {
+		*fd = -1;
+		return STILL_RUNNING;
+	}
+	return c->killed ? EXIT_TIME_LIMIT : EXIT_FVM_FAILED;
 }
 
 // Returns the exit status if the conversation is over, or STILL_RUNNING.
@@ -196,9 +200,9 @@ static int handle_frame(struct conversation *c)
 		c->input_is_waiting = false;
 		return STILL_RUNNING;
 	case FRAME_STDOUT:
-		return pass_on(c, c->output, payload, length);
+		return pass_on(c, &c->output, payload, length);
 	case FRAME_STDERR:
-		return pass_on(c, c->errors, payload, length);
+		return pass_on(c, &c->errors, payload, length);
 	case FRAME_EXIT: {
 		uint32_t status;
 		if (length != sizeof(status))
