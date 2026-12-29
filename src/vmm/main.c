@@ -82,9 +82,7 @@ static void restore_snapshot(void)
 		training_open();
 		return;
 	}
-	working_set_load();
 	snapshot_restore_vcpus();
-	working_set_prefault();
 	close(snapshot.fd);
 	snapshot.fd = -1;
 }
@@ -126,10 +124,12 @@ int main(int argc, char **argv)
 	const bool is_clone = options.snapshot_to_restore;
 	apply_settings(&options);
 	snapshot_allocate_header();
-	if (is_clone)
+	if (is_clone) {
 		snapshot_open(options.snapshot_to_restore, training.duration_ms);
-	else
+		working_set_request(); // as early as possible: it continues in the background
+	} else {
 		open_disks(&options);
+	}
 	if (options.profile_path)
 		profiler_open(options.profile_interval_us, options.profile_path);
 	cmos_initialize();

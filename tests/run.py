@@ -238,8 +238,10 @@ def check_clients_killed_in_the_middle_of_a_transfer(test):
             answer = execute("md5sum", stdin=data.read_bytes())
             result = (answer.returncode, answer.stdout, answer.stderr)
             expect(result, (0, wanted, ""), f"round {number}, after killing '{command}'")
-        leftover = execute("sh", "-c", "grep -xE 'cat|sleep' /proc/[0-9]*/comm")
-    expect(leftover.stdout, "", "leftover processes")
+        # The agent notices it when it next writes or reads, which can take a moment
+        deadline = time.monotonic() + 5
+        while leftover := execute("sh", "-c", "grep -xE 'cat|sleep' /proc/[0-9]*/comm").stdout:
+            expect(time.monotonic() < deadline, True, f"whether these end: {leftover}")
 
 
 def kill_client(test, name, command, data):
@@ -300,6 +302,30 @@ def check_the_clock_is_right(test):
     error = int(test.output("date", "+%s")) - time.time()
     if abs(error) > 2:
         raise CheckFailed(f"it is {error:.0f} s off")
+
+
+@check("what a start needs is requested at once, if it is not in the host's memory")
+def check_what_a_start_needs_is_requested(test):
+    # A copy, because others use the original, and what they use stays in memory. Not in the scratch
+    # directory, which may be in memory as a whole.
+    snapshot = test.images / f"cold-{test.scratch.name}.snap"
+
+    def is_requested():
+        # Ends after 50 ms, and prints what it has done when
+        command = [test.programs / "fastvm", "-v", "-r", snapshot, "-W", "50"]
+        return any("working set requested" in line for line in console(command, timeout=20))
+
+    try:
+        subprocess.run(["cp", "--sparse=always", test.images / "test.snap", snapshot], check=True)
+        is_requested()  # records anew, so that nobody writes to the file any more after this
+        with open(snapshot) as file:
+            os.fsync(file.fileno())
+            os.posix_fadvise(file.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+        expect(is_requested(), True, "whether it is requested from the disk")
+        expect(is_requested(), False, "whether it is requested although it is in memory")
+        expect(test.fvm("run", snapshot, "--", "echo", "ok").stdout, "ok")
+    finally:
+        snapshot.unlink(missing_ok=True)
 
 
 @check("a snapshot that no longer fits is made again, once", alone=True)

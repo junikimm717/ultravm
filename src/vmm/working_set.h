@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Clones of a snapshot touch much the same pages when they start, and taking a fault for each of
-// them is most of the cost of starting. So a training run (-W) records the pages, and later clones
-// get them in bulk.
+// The working set: the pages of a snapshot that its copies need when they start. It is only a small
+// part, but scattered. A training run (-W) records it, for when the snapshot is not in the host's
+// memory.
 #pragma once
 #include <stdbool.h>
 
@@ -11,11 +11,8 @@ struct training {
 };
 extern struct training training;
 
-// Read the recorded pages into guest RAM, before the vCPUs exist.
-void working_set_load(void);
-
-// Enter them into the CPU's nested page tables, once the vCPUs exist.
-void working_set_prefault(void);
+// Has the host read the recorded pages from its disk, unless they are in its memory already.
+void working_set_request(void);
 
 // After duration_ms, record which pages this clone has used, and exit.
 void training_open(void);

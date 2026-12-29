@@ -66,8 +66,34 @@ On the laptop, 100 copies of the numpy VM, started at once, were ready in 77 ms 
 `fvm forward` moves about 200 MB/s in each direction at the same time on the laptop, and a round trip takes 0.1 ms.
 
 About 0.7 ms of a start is the sandbox. A good part of the rest is the guest touching its memory for the first time, one page
-after another. `fastvm -r FILE -W MS` can record which pages are needed and load them together from then on. This helped on the
-laptop and made things *slower* on the desktop, so it is not used by default. Measure before you use it.
+after another.
+
+### When the files are not in memory
+
+The numbers above are for the normal case: Linux keeps files that were used lately in otherwise unused memory. No RAM disk is
+needed. After a restart of the computer, or if other programs needed the memory, the snapshot has to be read from disk again.
+Many VMs share it, so only the first one is slower.
+
+Time for all of `fvm run dev -- COMMAND`, medians of 8 to 15 runs, with a pause before each. The files were removed from memory with
+`posix_fadvise(POSIX_FADV_DONTNEED)`:
+
+| | In memory | From disk | From disk, before requesting at once |
+|---|---|---|---|
+| Laptop, NVMe SSD, encrypted: `true` | 23 ms | **42 ms** | 55 ms |
+| Laptop: `python3 -c 1` | 50 ms | **84 ms** | 110 ms |
+| Desktop, hard disks: `true` | 10 ms | **426 ms** | 773 ms |
+| Desktop: `python3 -c 1` | 25 ms | **835 ms** | 1323 ms |
+
+A start needs 20 to 30 MB of the snapshot, scattered over several hundred places. The guest would wait for one after another. So
+when `fvm` prepares an image, it starts a copy that runs a shell, and records which parts it uses (`fastvm -W`). If they are not
+in memory at the next start, `fastvm` requests all of them at once.
+
+What we tried and did not keep:
+
+- **Copying these parts into the VM before it runs.** On the laptop, starts from memory took 18 instead of 23 ms. But each VM then
+  needed 27 instead of 5 MB, and 300 VMs at once were ready after 625 instead of 466 ms. On the desktop, it was slower.
+- **Recording more**, such as everything that `warm.sh` runs: five times as much to read, and all commands but one were slower.
+- **Reading the whole file, or storing it without compression:** no difference.
 
 ## How to measure without fooling yourself
 

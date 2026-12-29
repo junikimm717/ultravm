@@ -51,9 +51,7 @@ struct saved_disk {
 
 // Consecutive pages that clones use when they start
 struct page_run {
-	uint32_t first_page;
-	uint32_t count : 31;
-	uint32_t is_written : 1;
+	uint32_t first_page, count;
 };
 
 struct snapshot_header {

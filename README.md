@@ -127,7 +127,7 @@ What this does **not** protect you from:
 
 ## How fast
 
-Median times on a desktop with a Ryzen 5 3600:
+Median times on a desktop with a Ryzen 5 3600, with the image in memory, where Linux keeps it after the first use:
 
 | | |
 |---|---|
@@ -138,7 +138,9 @@ Median times on a desktop with a Ryzen 5 3600:
 | Boot Linux normally, without a snapshot | 45.9 ms |
 
 On a laptop with a Ryzen AI 9 HX 370, 100 VMs started at once from the numpy snapshot were ready in 77 ms and used about
-2.5 MB of memory each, because they share what they do not change. [Performance](docs/performance.md) has the details.
+2.5 MB of memory each, because they share what they do not change. The first start after a reboot
+has to read from disk. On the laptop's SSD, `fvm run dev -- true` then takes 42 instead of 23 ms.
+[Performance](docs/performance.md) has the details.
 
 ## More
 

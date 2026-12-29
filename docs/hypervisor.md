@@ -28,7 +28,7 @@ process. `disk.ext4` is a file with an ext4 file system, without partitions. **T
 | `-l FD` | Keep this open file descriptor until the VM has ended. With a lock on it, others can tell that the VM is there. `fvm` uses it to [count VMs](many-vms.md#how-it-works) |
 | `-s FILE` | Allow the guest to save a snapshot there |
 | `-r FILE` | Start from a snapshot. Not together with `-k`, `-i`, `-a` or `-s` |
-| `-r FILE -W MS` | Record which memory the VM uses in its first MS milliseconds, to load it faster from then on. The VM has to run at least that long. [Does not always help](performance.md#starting-from-a-snapshot) |
+| `-r FILE -W MS` | Record in the snapshot which memory the VM uses in its first MS milliseconds, and end. The VM has to run at least that long. If the snapshot has to be read from disk later, `fastvm` [requests these parts at once](performance.md#when-the-files-are-not-in-memory) |
 | `-c N` | Bind the virtual processors to the host's processors N, N+1, and so on |
 | `-S MODE` | The [sandbox](security.md#the-sandbox): `on` (default), `no-userns` or `off` |
 | `-v` | Print a timeline and statistics at the end |

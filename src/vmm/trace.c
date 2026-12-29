@@ -85,9 +85,13 @@ static void print_kvm_statistics(void)
 	struct kvm_stats_header header;
 	if (fd < 0 || pread(fd, &header, sizeof(header), 0) != sizeof(header))
 		return;
-	size_t descriptor_size = sizeof(struct kvm_stats_desc) + header.name_size;
-	struct kvm_stats_desc *descriptor = malloc(descriptor_size);
-	for (uint32_t i = 0; descriptor && i < header.num_desc; i++) {
+	// Not allocated: this may run on a helper thread, for which malloc() needs mprotect() first
+	static _Alignas(struct kvm_stats_desc) char buffer[256];
+	struct kvm_stats_desc *descriptor = (struct kvm_stats_desc *)buffer;
+	size_t descriptor_size = sizeof(*descriptor) + header.name_size;
+	if (descriptor_size > sizeof(buffer))
+		return;
+	for (uint32_t i = 0; i < header.num_desc; i++) {
 		uint64_t value = 0;
 		off_t position = header.desc_offset + i * descriptor_size;
 		if (pread(fd, descriptor, descriptor_size, position) != (ssize_t)descriptor_size)

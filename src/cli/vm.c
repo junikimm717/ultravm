@@ -132,7 +132,7 @@ struct vm_files {
 	int place;
 };
 
-// list needs room for 16 pointers. The last one is NULL.
+// list needs room for 18 pointers. The last one is NULL.
 static void list_arguments(char **list, const char *snapshot, const struct vm_files *vm_files,
 			   const struct vm_options *options)
 {
@@ -143,6 +143,7 @@ static void list_arguments(char **list, const char *snapshot, const struct vm_fi
 	    {"-V", vm_files->direct >= 0 ? "listenfd:5" : NULL},
 	    {"-n", options->network},
 	    {"-q", options->write_budget},
+	    {"-W", options->record_ms},
 	    {"-l", vm_files->place >= 0 ? "4" : NULL},
 	    {"-S", sandbox && *sandbox ? sandbox : NULL},
 	};
@@ -199,7 +200,7 @@ static struct vm start_vm(const char *snapshot, const struct vm_options *options
 			  const struct vm_files *vm_files, bool in_background)
 {
 	char program[PATH_MAX + 16];
-	char *arguments[16];
+	char *arguments[18];
 	find_hypervisor(program, sizeof(program));
 	list_arguments(arguments, snapshot, vm_files, options);
 
@@ -231,7 +232,9 @@ static struct vm start_vm(const char *snapshot, const struct vm_options *options
 
 struct vm start_private_vm(const char *snapshot, const struct vm_options *options, int *channel)
 {
-	int place = take_place(most_memory(snapshot, options), options->patience);
+	int place = -1;
+	if (!options->record_ms) // while an image is prepared, others may be waiting for that
+		place = take_place(most_memory(snapshot, options), options->patience);
 	int ends[2];
 	if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends))
 		die("cannot make a socket: %s", strerror(errno));

@@ -11,6 +11,7 @@ struct vm_options {
 	const char *write_budget; // for fastvm -q, in MiB
 	double patience;          // seconds to wait if the limits are reached; 0: any time
 	bool show_console;        // on our stderr
+	const char *record_ms;    // for fastvm -W; NULL: a normal VM
 };
 
 struct vm {

@@ -218,6 +218,8 @@ def make_snapshot(image, even_if_current=False):
         image.disk.chmod(0o400)
         if not is_snapshot(image.snapshot):
             die("taking the snapshot failed; the messages above may say why")
+        # Only makes starts from a slow disk faster, so it does no harm if it fails.
+        subprocess.run([PROGRAMS / "fvm", "record", image.snapshot], check=False)
         image.key.write_bytes(current_key(image))
 
 

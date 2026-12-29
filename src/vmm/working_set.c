@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Records which pages clones of a snapshot need when they start, and loads them in bulk.
+// Records which pages of a snapshot its copies need when they start. If those are not in the host's
+// memory, all of them are requested at once. Otherwise the guest would wait for one after another.
 #define _GNU_SOURCE
 #include "working_set.h"
 #include "snapshot.h"
@@ -9,104 +10,61 @@
 #include <fcntl.h>
 #include <stddef.h>
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/mman.h>
+#include <sys/uio.h>
 #include <unistd.h>
 
 #define PAGES_PER_CHUNK (HUGE_PAGE_SIZE / PAGE_SIZE)
-// If this many of the 512 pages of a chunk are used, one copied huge page is faster
-#define HUGE_PAGE_THRESHOLD 200
-#define LOADED_AS_HUGE_PAGE UINT32_MAX
+// Reading this many pages that nobody needs is faster than another request
+#define MAX_GAP 32
+#define SAMPLE_COUNT 8
 
 // Bits of an entry in /proc/self/pagemap
 #define PAGEMAP_PRESENT (1ull << 63)
-#define PAGEMAP_FILE_BACKED (1ull << 61)
 
 struct training training = {.pagemap_fd = -1};
 
-static bool host_has_huge_pages(void)
+static bool is_in_memory(uint64_t page)
 {
-	char setting[64];
-	return read_small_file("/sys/kernel/mm/transparent_hugepage/enabled", setting,
-			       sizeof(setting)) &&
-	       *setting && !strstr(setting, "[never]");
+	char byte;
+	struct iovec target = {&byte, 1};
+	off_t offset = SNAPSHOT_RAM_OFFSET + page * PAGE_SIZE;
+	return preadv2(snapshot.fd, &target, 1, offset, RWF_NOWAIT) == 1;
 }
 
-static void count_pages_per_chunk(uint32_t *counts)
+// Looking at a few pages is enough: they are read together, and then used together.
+static bool samples_are_in_memory(const struct snapshot_header *header)
+{
+	for (uint32_t i = 0; i < SAMPLE_COUNT; i++) {
+		uint32_t run = (uint64_t)i * header->page_run_count / SAMPLE_COUNT;
+		if (!is_in_memory(header->page_runs[run].first_page))
+			return false;
+	}
+	return true;
+}
+
+// Returns at once. The host goes on reading while we do other things.
+static void request_pages(uint64_t first, uint64_t end)
+{
+	posix_fadvise(snapshot.fd, SNAPSHOT_RAM_OFFSET + first * PAGE_SIZE,
+		      (end - first) * PAGE_SIZE, POSIX_FADV_WILLNEED);
+}
+
+void working_set_request(void)
 {
 	const struct snapshot_header *header = snapshot.header;
-	uint64_t page_count = guest_memory.size / PAGE_SIZE;
-	for (uint32_t i = 0; i < header->page_run_count; i++) {
-		uint64_t first = header->page_runs[i].first_page;
-		uint64_t end = first + header->page_runs[i].count;
-		for (uint64_t page = first; page < end && page < page_count; page++)
-			counts[page / PAGES_PER_CHUNK]++;
-	}
-}
-
-static void load_as_huge_page(uint64_t chunk)
-{
-	uint64_t offset = chunk * HUGE_PAGE_SIZE;
-	uint8_t *target = guest_memory.base + offset;
-	if (mmap(target, HUGE_PAGE_SIZE, PROT_READ | PROT_WRITE,
-		 MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0) == MAP_FAILED)
-		die_errno("cannot allocate a huge page");
-	madvise(target, HUGE_PAGE_SIZE, MADV_HUGEPAGE);
-	for (size_t done = 0; done < HUGE_PAGE_SIZE;) {
-		ssize_t length = pread(snapshot.fd, target + done, HUGE_PAGE_SIZE - done,
-				       SNAPSHOT_RAM_OFFSET + offset + done);
-		if (length <= 0)
-			die_errno("cannot read the snapshot");
-		done += length;
-	}
-}
-
-static void load_run(const struct page_run *run)
-{
-	uint64_t offset = run->first_page * PAGE_SIZE;
-	uint64_t length = run->count * PAGE_SIZE;
-	if (offset + length > guest_memory.size)
+	if (!header->page_run_count || samples_are_in_memory(header))
 		return;
-	madvise(guest_memory.base + offset, length,
-		run->is_written ? MADV_POPULATE_WRITE : MADV_POPULATE_READ);
-}
-
-void working_set_load(void)
-{
-	const struct snapshot_header *header = snapshot.header;
-	uint64_t chunk_count = ram_chunk_count();
-	uint32_t *used_pages = calloc(chunk_count, sizeof(*used_pages));
-	if (!used_pages)
-		die("out of memory");
-	count_pages_per_chunk(used_pages);
-	bool use_huge_pages = host_has_huge_pages();
-	for (uint64_t chunk = 0; use_huge_pages && chunk < chunk_count; chunk++) {
-		bool is_complete = (chunk + 1) * HUGE_PAGE_SIZE <= guest_memory.size;
-		// Chunks that are not in the snapshot become huge pages anyway, on first touch
-		if (used_pages[chunk] < HUGE_PAGE_THRESHOLD || !is_complete ||
-		    !snapshot_has_chunk(chunk))
-			continue;
-		load_as_huge_page(chunk);
-		used_pages[chunk] = LOADED_AS_HUGE_PAGE;
-	}
+	uint64_t first = header->page_runs[0].first_page, end = first;
 	for (uint32_t i = 0; i < header->page_run_count; i++) {
-		uint64_t chunk = header->page_runs[i].first_page / PAGES_PER_CHUNK;
-		if (chunk < chunk_count && used_pages[chunk] != LOADED_AS_HUGE_PAGE)
-			load_run(&header->page_runs[i]);
+		const struct page_run *run = &header->page_runs[i];
+		if (run->first_page > end + MAX_GAP) {
+			request_pages(first, end);
+			first = run->first_page;
+		}
+		end = (uint64_t)run->first_page + run->count;
 	}
-	free(used_pages);
-	trace_mark("working set loaded", header->page_run_count);
-}
-
-void working_set_prefault(void)
-{
-	for (uint32_t i = 0; i < snapshot.header->page_run_count; i++) {
-		const struct page_run *run = &snapshot.header->page_runs[i];
-		guest_memory_prefault(guest_address(run->first_page * PAGE_SIZE),
-				      run->count * PAGE_SIZE);
-	}
-	trace_mark("prefault", 0);
+	request_pages(first, end);
+	trace_mark("working set requested", header->page_run_count);
 }
 
 void training_open(void)
@@ -114,17 +72,15 @@ void training_open(void)
 	training.pagemap_fd = CHECK(open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC));
 }
 
-// Add a page to the last run, or start a new one. Runs do not extend beyond a chunk.
-static void record_page(struct snapshot_header *header, uint64_t page, bool is_written)
+// Add a page to the last run, or start a new one.
+static void record_page(struct snapshot_header *header, uint32_t page)
 {
 	uint32_t count = header->page_run_count;
 	struct page_run *last = count ? &header->page_runs[count - 1] : NULL;
-	if (last && last->first_page + last->count == page && last->is_written == is_written &&
-	    page % PAGES_PER_CHUNK)
+	if (last && last->first_page + last->count == page)
 		last->count++;
 	else if (count < MAX_PAGE_RUNS)
-		header->page_runs[header->page_run_count++] =
-		    (struct page_run){page, 1, is_written};
+		header->page_runs[header->page_run_count++] = (struct page_run){page, 1};
 }
 
 static uint64_t record_used_pages(struct snapshot_header *header)
@@ -134,6 +90,8 @@ static uint64_t record_used_pages(struct snapshot_header *header)
 	uint64_t page_count = guest_memory.size / PAGE_SIZE;
 	uint64_t first_host_page = (uintptr_t)guest_memory.base / PAGE_SIZE;
 	for (uint64_t start = 0; start < page_count; start += PAGES_PER_CHUNK) {
+		if (!snapshot_has_chunk(start / PAGES_PER_CHUNK))
+			continue; // was empty, so there is nothing to read
 		off_t position = (first_host_page + start) * sizeof(entries[0]);
 		if (pread(training.pagemap_fd, entries, sizeof(entries), position) !=
 		    sizeof(entries))
@@ -141,8 +99,7 @@ static uint64_t record_used_pages(struct snapshot_header *header)
 		for (uint64_t i = 0; i < PAGES_PER_CHUNK && start + i < page_count; i++) {
 			if (!(entries[i] & PAGEMAP_PRESENT))
 				continue;
-			// A page that was written to is no longer backed by the snapshot
-			record_page(header, start + i, !(entries[i] & PAGEMAP_FILE_BACKED));
+			record_page(header, start + i);
 			used++;
 		}
 	}

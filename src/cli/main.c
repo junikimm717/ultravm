@@ -29,6 +29,7 @@
 #define DEFAULT_WRITE_BUDGET "4096" // MiB
 #define MAX_WRITE_BUDGET (1l << 40) // MiB
 #define START_TIME_LIMIT 10         // seconds until a new VM has to respond
+#define RECORDED_TIME "300"         // milliseconds of a VM's start, see record_start()
 #define LAST_MESSAGE_WAIT 300       // milliseconds for a VM that failed to say why
 
 struct options {
@@ -333,6 +334,31 @@ static void ensure_standard_files(void)
 	close(fd);
 }
 
+// Starts a copy that runs what most commands need, for fastvm to record which part of the snapshot
+// that is. The VM then ends by itself.
+static void record_start(struct options *options, const char *snapshot)
+{
+	int channel, nowhere = open("/dev/null", O_RDWR | O_CLOEXEC);
+	options->vm.record_ms = RECORDED_TIME;
+	options->command.arguments = (char *[]){
+	    "/bin/sh", "-c", "command -v bash >/dev/null && bash -lc true; exec sleep 60", NULL};
+	options->command.input = options->command.output = options->command.errors = nowhere;
+	start_private_vm(snapshot, &options->vm, &channel);
+	run_in_guest(channel, &options->command);
+}
+
+// Commands that are not in the help, because only fvm-image needs them.
+static bool help_fvm_image(struct options *options, const char *command, char *file)
+{
+	if (!strcmp(command, "key"))
+		print_snapshot_key(file);
+	else if (!strcmp(command, "record"))
+		record_start(options, file);
+	else
+		return false;
+	return true;
+}
+
 int main(int argc, char **argv)
 {
 	ensure_standard_files();
@@ -346,11 +372,6 @@ int main(int argc, char **argv)
 	}
 	if (!strcmp(argv[1], "image"))
 		run_image_tool(argv + 1);
-	if (!strcmp(argv[1], "key") && argc == 3) { // not in the help: only fvm-image needs it
-		print_snapshot_key(argv[2]);
-		return 0;
-	}
-
 	static char *variables[COMMAND_MAX_VARIABLES + 1] = {
 	    "HOME=" HOME_IN_VM,
 	    "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
@@ -363,6 +384,8 @@ int main(int argc, char **argv)
 			.output = STDOUT_FILENO,
 			.errors = STDERR_FILENO},
 	};
+	if (argc == 3 && help_fvm_image(&options, argv[1], argv[2]))
+		return 0;
 	const struct subcommand *subcommand = find_subcommand(argv[1]);
 	char **arguments = parse_options(subcommand, &options, argc, argv);
 	int count = argc - (int)(arguments - argv);
