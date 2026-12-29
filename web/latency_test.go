@@ -13,6 +13,7 @@ import (
 )
 
 func TestLatencyIsMeasured(t *testing.T) {
+	t.Parallel()
 	s := startSite(t, fakeInstallation(t), nil)
 	b := visit(t, s, nil)
 	b.slowness = 150 * time.Millisecond
@@ -37,6 +38,7 @@ func TestLatencyIsMeasured(t *testing.T) {
 }
 
 func TestNobodyLooksNobodyIsAsked(t *testing.T) {
+	t.Parallel()
 	s := startSite(t, fakeInstallation(t), nil)
 	b := visit(t, s, nil)
 	b.waitFor("$")
@@ -48,6 +50,7 @@ func TestNobodyLooksNobodyIsAsked(t *testing.T) {
 }
 
 func TestStalledNetworkShowsAtOnce(t *testing.T) {
+	t.Parallel()
 	var l latency
 	l.ask()
 	time.Sleep(50 * time.Millisecond)
@@ -69,6 +72,7 @@ func TestStalledNetworkShowsAtOnce(t *testing.T) {
 
 // Someone who types fast presses the next key before the last one shows.
 func TestTypingDelay(t *testing.T) {
+	t.Parallel()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal("this test needs Node.js 22 or newer, to run the code of the page")

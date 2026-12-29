@@ -63,11 +63,14 @@ def locked_directory(path, kind=fcntl.LOCK_EX):
 def remove_abandoned_work():
     """Delete what is left of processes that were killed. The others have locked theirs."""
     for path in WORK.iterdir():
-        with (
-            contextlib.suppress(BlockingIOError),
-            locked_directory(path, fcntl.LOCK_EX | fcntl.LOCK_NB),
-        ):
-            shutil.rmtree(path)
+        # Its owner may finish and delete it at any moment
+        with contextlib.suppress(FileNotFoundError, BlockingIOError):
+            directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                shutil.rmtree(path, ignore_errors=True)
+            finally:
+                os.close(directory)
 
 
 @contextlib.contextmanager

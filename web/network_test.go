@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -132,45 +133,51 @@ const minLosses = 5 // otherwise the test proves little
 
 // The page's own code has to get everything across, exactly once and in order.
 func TestBadNetwork(t *testing.T) {
+	t.Parallel()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal("this test needs Node.js 22 or newer, to run the code of the page")
 	}
-	for range 3 {
-		s := startSite(t, fakeInstallation(t), withFastHeartbeat)
-		n := startBadNetwork(t, s)
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer cancel()
-		go func() {
-			for ctx.Err() == nil {
-				time.Sleep(time.Duration(20+rand.IntN(250)) * time.Millisecond)
-				if rand.IntN(3) == 0 {
-					n.setSilent(true)
-					time.Sleep(time.Duration(rand.IntN(900)) * time.Millisecond)
-					n.setSilent(false)
-				} else {
-					n.cut()
+	for round := range 3 {
+		t.Run(strconv.Itoa(round), func(t *testing.T) {
+			t.Parallel()
+			s := startSite(t, fakeInstallation(t), withFastHeartbeat)
+			n := startBadNetwork(t, s)
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			go func() {
+				for ctx.Err() == nil {
+					time.Sleep(time.Duration(20+rand.IntN(250)) * time.Millisecond)
+					if rand.IntN(3) == 0 {
+						n.setSilent(true)
+						time.Sleep(time.Duration(rand.IntN(900)) * time.Millisecond)
+						n.setSilent(false)
+					} else {
+						n.cut()
+					}
 				}
+			}()
+			url := strings.Replace(n.url, "http", "ws", 1) + "/terminal"
+			visitor := exec.CommandContext(ctx, node, "testdata/visitor.mjs", url)
+			output, err := visitor.CombinedOutput()
+			cancel()
+			var result struct {
+				Problem string
+				Losses  int
 			}
-		}()
-		url := strings.Replace(n.url, "http", "ws", 1) + "/terminal"
-		output, err := exec.CommandContext(ctx, node, "testdata/visitor.mjs", url).CombinedOutput()
-		cancel()
-		var result struct {
-			Problem string
-			Losses  int
-		}
-		if err != nil || json.Unmarshal(output, &result) != nil {
-			t.Fatalf("%v: %s", err, output)
-		}
-		if result.Problem != "" || result.Losses < minLosses {
-			t.Errorf("after %d losses: %s", result.Losses, result.Problem)
-		}
-		t.Logf("%d losses", result.Losses)
+			if err != nil || json.Unmarshal(output, &result) != nil {
+				t.Fatalf("%v: %s", err, output)
+			}
+			if result.Problem != "" || result.Losses < minLosses {
+				t.Errorf("after %d losses: %s", result.Losses, result.Problem)
+			}
+			t.Logf("%d losses", result.Losses)
+		})
 	}
 }
 
 func TestSilentNetworkIsNoticedAndSurvived(t *testing.T) {
+	t.Parallel()
 	s := startSite(t, fakeInstallation(t), withFastHeartbeat)
 	n := startBadNetwork(t, s)
 	b := visit(t, site{Server: s.Server, handler: s.handler}, nil)
@@ -189,6 +196,7 @@ func TestSilentNetworkIsNoticedAndSurvived(t *testing.T) {
 }
 
 func TestLostVisitorDoesNotKeepTheVM(t *testing.T) {
+	t.Parallel()
 	s := startSite(t, fakeInstallation(t), func(o *options) {
 		withFastHeartbeat(o)
 		o.limits.grace = time.Second
@@ -220,6 +228,7 @@ func TestLostVisitorDoesNotKeepTheVM(t *testing.T) {
 }
 
 func TestFrozenBrowserIsDisconnected(t *testing.T) {
+	t.Parallel()
 	s := startSite(t, fakeInstallation(t), withFastHeartbeat)
 	b := visit(t, s, nil)
 	b.waitFor("$")
@@ -229,6 +238,7 @@ func TestFrozenBrowserIsDisconnected(t *testing.T) {
 }
 
 func TestProgramThatDoesNotReadIsNoReasonToDisconnect(t *testing.T) {
+	t.Parallel()
 	s := startSite(t, fakeInstallation(t), withFastHeartbeat)
 	b := visit(t, s, nil)
 	b.press("stty raw -echo; echo rea''dy; sleep 2; echo aw''ake; head -c 200000 | wc -c\n")
@@ -245,6 +255,7 @@ func TestProgramThatDoesNotReadIsNoReasonToDisconnect(t *testing.T) {
 }
 
 func TestNewConnectionReplacesTheOld(t *testing.T) {
+	t.Parallel()
 	s := startSite(t, fakeInstallation(t), withFastHeartbeat)
 	b := visit(t, s, nil)
 	b.waitFor("$")
@@ -265,6 +276,7 @@ func TestNewConnectionReplacesTheOld(t *testing.T) {
 }
 
 func TestWrongHello(t *testing.T) {
+	t.Parallel()
 	s := startSite(t, fakeInstallation(t), withFastHeartbeat)
 	b := visit(t, s, nil)
 	b.waitFor("$")
@@ -292,6 +304,7 @@ func TestWrongHello(t *testing.T) {
 }
 
 func TestTelemetryReaderOnSilentNetwork(t *testing.T) {
+	t.Parallel()
 	ours, theirs := net.Pipe() // without any buffer: writes block until somebody reads
 	defer theirs.Close()
 	telemetry := newTelemetry(1, 1)

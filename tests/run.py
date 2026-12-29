@@ -4,6 +4,7 @@
 
 import argparse
 import concurrent.futures
+import multiprocessing
 import os
 import pathlib
 import platform
@@ -300,7 +301,7 @@ def check_the_clock_is_right(test):
         raise CheckFailed(f"it is {error:.0f} s off")
 
 
-@check("a snapshot that no longer fits is made again, once")
+@check("a snapshot that no longer fits is made again, once", alone=True)
 def check_a_snapshot_that_no_longer_fits_is_made(test):
     (test.images / "test.key").write_text("stale\n")
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
@@ -309,7 +310,7 @@ def check_a_snapshot_that_no_longer_fits_is_made(test):
     expect(sum("preparing" in one.stderr for one in done), 1, "snapshots made")
 
 
-@check("making a snapshot again does not touch the disk of running VMs")
+@check("making a snapshot again does not touch the disk of running VMs", alone=True)
 def check_making_a_snapshot_again_does_not_touch_the(test):
     with open(test.disk, "rb") as disk_in_use:
         before = os.fstat(disk_in_use.fileno()).st_mtime_ns
@@ -427,36 +428,71 @@ def check_a_vm_program_taken_over_by_its_guest(test):
     succeeded(done)
 
 
-@check("no VMs are left behind")
-def check_no_vms_are_left_behind(test):
-    expect(wait_until_no_children(5), {}, "processes")
+# Running the checks
+#
+# Most of them wait more than they compute, so several run at the same time. Each process has
+# directories of its own for running VMs and limits, and only sees the VMs that it has started.
+
+worker = {}  # in such a process: its Tester
 
 
-def run_checks(test, only):
-    """Run the checks whose name contains the text. Returns whether all passed."""
-    selected = [(name, function) for name, function in CHECKS if only in name]
+def start_worker(fvm, scratch):
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    adopt_orphans()
+    worker["test"] = Tester(fvm, tempfile.mkdtemp(dir=scratch))
+
+
+def run_check(number):
+    """Returns why the check failed, or None, and how many seconds it took."""
+    start = time.monotonic()
+    reason = None
+    try:
+        CHECKS[number][1](worker["test"])
+        if left := wait_until_no_children(5):
+            reason = f"left running: {left}"
+    except (CheckFailed, OSError, subprocess.SubprocessError) as error:
+        reason = str(error) or repr(error)
+    finally:
+        kill_children()
+    return reason, time.monotonic() - start
+
+
+def report(name, reason, seconds):
+    explanation = f"\n      {reason}" if reason else ""
+    print(f"{'FAIL ' if reason else 'ok   '} {name} ({seconds:.1f} s){explanation}", flush=True)
+    return reason is None
+
+
+def run_checks(fvm, scratch, only, jobs):
+    """Run the checks whose name contains one of the texts. Returns whether all passed."""
+    selected = [n for n, check in enumerate(CHECKS) if any(text in check[0] for text in only)]
     if not selected:
-        sys.exit(f"no check has {only!r} in its name")
-    failures = 0
-    for name, function in selected:
-        start = time.monotonic()
-        try:
-            function(test)
-            verdict = "ok   "
-            reason = ""
-        except (CheckFailed, OSError, subprocess.SubprocessError) as error:
-            failures += 1
-            verdict = "FAIL "
-            reason = f"\n      {error}"
-        print(f"{verdict} {name} ({time.monotonic() - start:.1f} s){reason}", flush=True)
-    print(f"{len(selected) - failures} passed, {failures} failed")
-    return not failures
+        sys.exit(f"no check has {' or '.join(map(repr, only))} in its name")
+    context = multiprocessing.get_context("fork")
+    passed = 0
+    with concurrent.futures.ProcessPoolExecutor(
+        jobs, context, start_worker, (fvm, scratch)
+    ) as workers:
+        running = {workers.submit(run_check, n): n for n in selected if not CHECKS[n][2]}
+        for done in concurrent.futures.as_completed(running):
+            passed += report(CHECKS[running[done]][0], *done.result())
+        for number in selected:
+            if CHECKS[number][2]:
+                passed += report(CHECKS[number][0], *workers.submit(run_check, number).result())
+    print(f"{passed} passed, {len(selected) - passed} failed")
+    return passed == len(selected)
 
 
 def main():
+    default_jobs = max(1, min(8, os.cpu_count() // 2))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fvm", nargs="?", default=ROOT / "build/fvm", help="default: build/fvm")
-    parser.add_argument("--only", default="", metavar="TEXT", help="checks with TEXT in the name")
+    parser.add_argument(
+        "--only", action="append", metavar="TEXT", help="checks with TEXT in the name; repeatable"
+    )
+    parser.add_argument(
+        "--jobs", type=int, default=default_jobs, help="checks at the same time (%(default)s)"
+    )
     options = parser.parse_args()
     if not os.access(options.fvm, os.X_OK):
         sys.exit(f"there is no program {options.fvm}: run make first, or name another fvm")
@@ -470,7 +506,7 @@ def main():
             try:
                 test.prepare_image()
                 print(f"fvm {test.fvm('version').stdout}, Linux {platform.release()}")
-                passed = run_checks(test, options.only)
+                passed = run_checks(options.fvm, scratch, options.only or [""], options.jobs)
             except subprocess.CalledProcessError as error:
                 sys.exit(f"cannot prepare the test image: fvm {error.cmd[1]} failed, see above")
             finally:

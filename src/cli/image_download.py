@@ -74,8 +74,12 @@ def fetch(host, repository, kind, digest):
     url = f"https://{host}/v2/{repository}/{kind}/{digest}"
     with work_directory() as work:
         partial = work / "download"
-        with open_registry_url(url, repository) as response, open(partial, "wb") as file:
-            shutil.copyfileobj(response, file)
+        try:
+            with open_registry_url(url, repository) as response, open(partial, "wb") as file:
+                shutil.copyfileobj(response, file)
+        except urllib.error.HTTPError as error:
+            explain_failure(error, host.replace("registry-1.docker.io", "docker.io"), repository)
+            raise
         if "sha256:" + sha256_of(partial) != digest:
             die(f"{url}: wrong checksum")
         os.replace(partial, cached)
@@ -112,6 +116,15 @@ def api_host(host):
     return "registry-1.docker.io" if host == "docker.io" else host
 
 
+def explain_failure(error, host, repository):
+    """Ends with a message, unless the error means that there is no such image."""
+    if error.code == 429 and host == "docker.io":
+        mirror = f"mirror.gcr.io/{repository}"
+        die(f"docker.io allows only few downloads per hour. Try later, or use base = {mirror}")
+    if error.code not in (401, 403, 404):
+        raise error
+
+
 def pin(reference):
     """The same image, named by its checksum."""
     host, repository, tag, digest = parse_reference(reference)
@@ -121,8 +134,7 @@ def pin(reference):
             with open_registry_url(url, repository) as response:
                 digest = "sha256:" + hashlib.sha256(response.read()).hexdigest()
         except urllib.error.HTTPError as error:
-            if error.code not in (401, 403, 404):
-                raise
+            explain_failure(error, host, repository)
             die(f"{host} has no public image {repository} with the tag {tag}")
     return f"{host}/{repository}@{digest}"
 

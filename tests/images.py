@@ -16,7 +16,9 @@ from harness import (
     wait_until_no_children,
 )
 
-BASE = "alpine:3.22"  # small, and quite different from Debian
+# Small, and quite different from Debian. Not from Docker's own server, which allows only few
+# downloads per hour.
+BASE = "mirror.gcr.io/library/alpine:3.22"
 
 
 def project(test, name):
@@ -142,3 +144,22 @@ def check_the_example_works(test):
     first, second = (json.loads(next(x for x in run if x.startswith("{"))) for run in lines)
     expect(first["random_before_seeding"], second["random_before_seeding"], "the same state")
     expect(first["urandom"] == second["urandom"], False, "whether random numbers repeat")
+
+
+@check("many can work on images at the same time")
+def check_many_can_work_on_images(test):
+    # Each looks for unfinished files that others have left behind, while those delete their own.
+    script = (
+        "import image_common\nfor _ in range(200):\n    with image_common.work_directory(): pass"
+    )
+    environment = {
+        **os.environ,
+        "FVM_HOME": str(test.scratch / "crowded"),
+        "PYTHONPATH": str(test.programs),
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+    workers = [
+        subprocess.Popen(["python3", "-c", script], env=environment, stderr=subprocess.PIPE)
+        for _ in range(8)
+    ]
+    expect({worker.communicate(timeout=30)[1] for worker in workers}, {b""}, "errors")

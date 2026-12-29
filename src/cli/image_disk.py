@@ -10,6 +10,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 
 from image_common import IMAGES, PROGRAMS, die, run, say, work_directory
 from image_download import write_small_initramfs
@@ -18,6 +19,7 @@ KERNEL_OPTIONS = "console=ttyS0 quiet reboot=t panic=-1"
 DISK_KERNEL_OPTIONS = KERNEL_OPTIONS + " root=/dev/vda rw init=/fastvm/init"
 # What passt tells a VM by DHCP. The addresses are those in src/vmm/egress_filter.h.
 NETWORK_KERNEL_OPTION = "ip=10.0.2.15::10.0.2.2:255.255.255.0::eth0:off:169.254.1.1"
+BOOT_TIME_LIMIT = 600  # seconds, including services and warm.sh. The disk may be manipulated
 PR_SET_PDEATHSIG = 1
 LIBC = ctypes.CDLL(None)
 
@@ -44,7 +46,12 @@ def end_with_parent():
     LIBC.prctl(PR_SET_PDEATHSIG, signal.SIGKILL)
 
 
-def run_vm(arguments, report=None, keep_open=()):
+def stop_late_vm(vm, time_limit):
+    say(f"the VM is not ready after {time_limit // 60} minutes, so it is stopped")
+    vm.kill()
+
+
+def run_vm(arguments, report=None, keep_open=(), time_limit=None):
     """Run a VM until it ends, and show its console on stderr.
 
     With a report, return what comes after "REPORT: " on the console, or None if nothing did.
@@ -65,13 +72,17 @@ def run_vm(arguments, report=None, keep_open=()):
         contextlib.ExitStack() as on_exit,
     ):
         on_exit.callback(vm.kill)  # if we are interrupted: Popen would wait for its end
+        if time_limit:
+            timer = threading.Timer(time_limit, stop_late_vm, (vm, time_limit))
+            timer.start()
+            on_exit.callback(timer.cancel)
         for raw_line in vm.stdout:
             line = raw_line.decode(errors="replace").rstrip()
             if report and line.startswith(report + ": "):
                 result = line.removeprefix(report + ": ")
             elif not is_noise(line) and not line.startswith("fastvm: snapshot saved"):
                 print("  " + line, file=sys.stderr)
-        on_exit.pop_all()  # it has ended by itself
+        vm.wait()
     if vm.returncode < 0:
         say(f"the VM was killed by signal {-vm.returncode}")
     elif vm.returncode > 0:
@@ -101,8 +112,9 @@ class Image:
             die(f"there is no image named {self.name} (to see all: fvm image ls)")
 
     def remove_snapshot(self):
-        self.snapshot.unlink(missing_ok=True)
+        # The key first: whoever finds it uses the snapshot, and otherwise waits for the lock
         self.key.unlink(missing_ok=True)
+        self.snapshot.unlink(missing_ok=True)
 
     @contextlib.contextmanager
     def locked(self):
@@ -171,6 +183,7 @@ def boot_and_save(image, work):
         run_vm(
             [*resources, "-x", "none", "-V", "none", *network, *files, "-a", kernel_options],
             keep_open=[ours.fileno()],
+            time_limit=BOOT_TIME_LIMIT,
         )
 
 

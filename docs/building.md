@@ -7,7 +7,7 @@ For people who build from source, or publish a release.
     make                  # builds everything into build/, with your compiler; use it as build/fvm
     make web              # also builds the web server, which needs Go 1.24 or newer
     make install          # installs it for your user, in ~/.local
-    make test             # runs real VMs, takes about a minute
+    make test             # runs real VMs, takes about 20 seconds
     make clean
 
 The first build downloads the source of Linux, checks it, applies [our patches](../kernel/patches/) and compiles it. The tests

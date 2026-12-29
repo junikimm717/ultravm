@@ -173,7 +173,10 @@ func testTerminal(t *testing.T, i installation) {
 	b.waitForEnd(endedByLoggingOut)
 }
 
-func TestTerminal(t *testing.T) { testTerminal(t, fakeInstallation(t)) }
+func TestTerminal(t *testing.T) {
+	t.Parallel()
+	testTerminal(t, fakeInstallation(t))
+}
 
 func TestTerminalInRealVM(t *testing.T) {
 	if !*withRealVMs {
@@ -214,6 +217,7 @@ func TestTerminalInRealVM(t *testing.T) {
 }
 
 func TestPageOfAnotherSiteIsRefused(t *testing.T) {
+	t.Parallel()
 	s := startSite(t, fakeInstallation(t), nil)
 	header := http.Header{"Origin": {"https://elsewhere.example"}}
 	dial := &websocket.DialOptions{HTTPHeader: header}
@@ -225,6 +229,7 @@ func TestPageOfAnotherSiteIsRefused(t *testing.T) {
 }
 
 func TestLimits(t *testing.T) {
+	t.Parallel()
 	s := startSite(t, fakeInstallation(t), func(o *options) {
 		o.limits.total, o.limits.perClient = 3, 2
 		o.clientHeader = "X-Visitor"
@@ -253,6 +258,7 @@ func TestLimits(t *testing.T) {
 }
 
 func TestEndings(t *testing.T) {
+	t.Parallel()
 	idle := visit(t, startSite(t, fakeInstallation(t), func(o *options) {
 		o.limits.idle = 300 * time.Millisecond
 	}), nil)
@@ -278,6 +284,7 @@ func TestEndings(t *testing.T) {
 }
 
 func TestProgramEndsWhenVisitorLeaves(t *testing.T) {
+	t.Parallel()
 	marker := filepath.Join(t.TempDir(), "alive")
 	b := visit(t, startSite(t, fakeInstallation(t), nil), nil)
 	b.press("while touch " + marker + "; do sleep 0.05; done\n")
@@ -319,6 +326,7 @@ func quickStart(t *testing.T, s site, origin string) (int, toBrowser) {
 }
 
 func TestQuickStart(t *testing.T) {
+	t.Parallel()
 	s := startSite(t, fakeInstallation(t), func(o *options) { o.limits.perClient = 1 })
 	if status, _ := quickStart(t, s, "https://elsewhere.example"); status != http.StatusForbidden {
 		t.Errorf("a page of another site gets status %d", status)
@@ -342,6 +350,7 @@ func TestQuickStart(t *testing.T) {
 }
 
 func TestQuickStartWithoutConnectionEnds(t *testing.T) {
+	t.Parallel()
 	s := startSite(t, fakeInstallation(t), nil)
 	quickStart(t, s, s.URL)
 	session := s.only(t)
@@ -354,6 +363,7 @@ func TestQuickStartWithoutConnectionEnds(t *testing.T) {
 }
 
 func TestLeavingWithoutTheConnection(t *testing.T) {
+	t.Parallel()
 	s := startSite(t, fakeInstallation(t), nil)
 	b := visit(t, s, nil)
 	b.waitFor("$")
@@ -385,6 +395,7 @@ func TestLeavingWithoutTheConnection(t *testing.T) {
 }
 
 func TestOutputWaitsForTheBrowser(t *testing.T) {
+	t.Parallel()
 	b := visit(t, startSite(t, fakeInstallation(t), nil), nil)
 	b.lazy = true
 	b.press("yes\n")
@@ -437,6 +448,7 @@ func telemetryReader(t *testing.T, s site) func(name string) event {
 }
 
 func TestTelemetry(t *testing.T) {
+	t.Parallel()
 	s := startSite(t, fakeInstallation(t), nil)
 	b := visit(t, s, nil)
 	b.waitFor("$")
@@ -467,6 +479,7 @@ func TestTelemetry(t *testing.T) {
 }
 
 func TestTelemetryWithoutReaderMeasuresNothing(t *testing.T) {
+	t.Parallel()
 	s := startSite(t, fakeInstallation(t), nil)
 	read := telemetryReader(t, s)
 	b := visit(t, s, nil)
@@ -489,6 +502,7 @@ func TestTelemetryWithoutReaderMeasuresNothing(t *testing.T) {
 }
 
 func TestVisitorSeesOnlyTheOwnVM(t *testing.T) {
+	t.Parallel()
 	s := startSite(t, fakeInstallation(t), nil)
 	other := visit(t, s, nil)
 	other.waitFor("$")
@@ -514,6 +528,7 @@ func TestVisitorSeesOnlyTheOwnVM(t *testing.T) {
 }
 
 func TestSlowTelemetryReaderIsDisconnected(t *testing.T) {
+	t.Parallel()
 	telemetry := newTelemetry(1, 1)
 	slow, _ := telemetry.subscribe()
 	for range readerBacklog + 1 {

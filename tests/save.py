@@ -8,7 +8,6 @@ import time
 
 from harness import CheckFailed, check, expect, succeeded
 
-SAVED = "saved-by-tests"
 CONNECT = "python3 -c 'import socket; socket.create_connection((\"1.1.1.1\", 443), 3)'"
 RC_LOCAL = f"""#!/bin/sh
 if {CONNECT}; then echo online; else echo offline; fi > /root/at-boot
@@ -25,12 +24,24 @@ def builder(test, options=()):
     """A VM to save. Afterwards the image is deleted."""
     with test.started("builder", options) as execute:
         yield execute
-    if (test.images / f"{SAVED}.ext4").exists():
-        succeeded(test.fvm("image", "rm", SAVED))
+    if (test.images / f"{saved(test)}.ext4").exists():
+        succeeded(test.fvm("image", "rm", saved(test)))
+
+
+def saved(test):
+    """The name for the image: the directory is shared with checks that run at the same time."""
+    return f"saved-{test.scratch.name}"
+
+
+def replace_agent(execute, script):
+    """From now on, "fvm save" gets what this writes instead of the disk."""
+    fake = f"#!/usr/bin/python3\n{script}\n".encode()
+    replace = "cat > /fastvm/new; chmod +x /fastvm/new; mv /fastvm/new /fastvm/agent"
+    succeeded(execute("sh", "-c", replace, stdin=fake))
 
 
 def run_saved(test, *command, options=()):
-    return succeeded(test.fvm("run", *options, SAVED, "--", *command)).stdout
+    return succeeded(test.fvm("run", *options, saved(test), "--", *command)).stdout
 
 
 @check("fvm save: files and services come along, permissions do not")
@@ -39,7 +50,7 @@ def check_save(test):
         succeeded(execute("sh", "-c", f"{CONNECT} && echo kept > /root/kept && touch /tmp/gone"))
         script = "cat > /etc/rc.local; chmod +x /etc/rc.local"
         succeeded(execute("sh", "-c", script, stdin=RC_LOCAL.encode()))
-        succeeded(test.fvm("save", "builder", SAVED))
+        succeeded(test.fvm("save", "builder", saved(test)))
         succeeded(execute("sh", "-c", "echo later > /root/kept; sync"))
         expect(run_saved(test, "cat", "/root/kept"), "kept")
         expect(run_saved(test, "python3", "-c", FETCH), "served", "what a service answers")
@@ -47,7 +58,7 @@ def check_save(test):
         # What was planted in a VM without internet must not get it while the image is booted.
         expect(run_saved(test, "cat", "/root/at-boot"), "offline", "internet at boot")
         run_saved(test, "sh", "-c", CONNECT, options=["-n", "user"])  # but now, if we want
-        offline = test.fvm("run", SAVED, "--", "sh", "-c", CONNECT)
+        offline = test.fvm("run", saved(test), "--", "sh", "-c", CONNECT)
         expect(offline.returncode, 1, "status of a connection without -n")
 
 
@@ -65,23 +76,17 @@ def check_save_of_a_hostile_vm(test):
     }
     with builder(test) as execute:
         succeeded(execute("sh", "-c", "echo good > /root/state"))
-        succeeded(test.fvm("save", "builder", SAVED))
+        succeeded(test.fvm("save", "builder", saved(test)))
         for message, lie in lies.items():
-            fake = f"#!/usr/bin/python3\n{lie}\n".encode()
-            replace = "cat > /fastvm/new; chmod +x /fastvm/new; mv /fastvm/new /fastvm/agent"
-            succeeded(execute("sh", "-c", replace, stdin=fake))
-            done = test.fvm("save", "builder", SAVED, timeout=20)
+            replace_agent(execute, lie)
+            done = test.fvm("save", "builder", saved(test), timeout=20)
             expect(done.returncode, 125)
             expect(message in done.stderr, True, f"{message!r} in {done.stderr!r}")
             expect(run_saved(test, "cat", "/root/state"), "good", "what is in the old image")
-
-
-@check("fvm save: a manipulated file system does no harm")
-def check_save_of_a_broken_disk(test):
-    with builder(test) as execute:
-        succeeded(execute("dd", "if=/dev/urandom", "of=/dev/vda", "bs=4k", "count=200"))
-        done = test.fvm("save", "builder", SAVED)
-        expect((done.returncode != 0, "Traceback" in done.stderr), (True, False), "result")
+        # This one is a disk, but a broken one. Nothing here may look at it, only the new VM.
+        replace_agent(execute, header + block.format(0) + "w(b'\\xff' * 8)")
+        done = test.fvm("save", "builder", saved(test))
+        expect((done.returncode, "Traceback" in done.stderr), (125, False), "a broken disk")
 
 
 @check("fvm save: stopping it leaves the VM usable")
@@ -90,7 +95,7 @@ def check_save_that_is_stopped(test):
         succeeded(execute("dd", "if=/dev/urandom", "of=/root/big", "bs=1M", "count=300"))
         for number in (signal.SIGKILL, signal.SIGTERM):
             saving = subprocess.Popen(
-                [test.fvm_path, "save", "builder", SAVED], stderr=subprocess.PIPE, text=True
+                [test.fvm_path, "save", "builder", saved(test)], stderr=subprocess.PIPE, text=True
             )
             expect("copying" in saving.stderr.readline(), True, "whether it has started")
             time.sleep(0.15)
@@ -100,6 +105,10 @@ def check_save_that_is_stopped(test):
             saving.communicate(timeout=10)
             written = execute("sh", "-c", "echo x > /root/x; sync; cat /root/x")
             expect(written.stdout, "x", f"what can be written after {number.name}")
-        expect((test.images / f"{SAVED}.ext4").exists(), False, "whether there is an image")
-        expect(test.fvm("save", "-t", "0.2", "builder", SAVED).returncode, 124, "with a time limit")
+        expect((test.images / f"{saved(test)}.ext4").exists(), False, "whether there is an image")
+        expect(
+            test.fvm("save", "-t", "0.2", "builder", saved(test)).returncode,
+            124,
+            "with a time limit",
+        )
         succeeded(execute("sh", "-c", "echo x > /root/x; sync"))

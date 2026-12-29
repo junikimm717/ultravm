@@ -65,7 +65,7 @@ To change the image, edit the files and build again. The old one stays if the bu
 
 To let others continue from what you have set up, but with fewer permissions:
 
-    fvm save NAME IMAGE                        # what is on the disk becomes an image; the VM goes on running
+    fvm save -t 300 NAME IMAGE                 # what is on the disk becomes an image; the VM goes on running
     fvm run -t 60 IMAGE -- ...                 # a copy, without internet unless there is -n user
 
 - Set up services so that they start at boot. There is no systemd. What Debian packages install does so by itself. For

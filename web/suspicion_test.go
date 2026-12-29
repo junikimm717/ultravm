@@ -27,6 +27,7 @@ func history(seconds int, sampleAt func(second int) (cpu, memory float64, in, ou
 }
 
 func TestSuspicion(t *testing.T) {
+	t.Parallel()
 	type sample = func(int) (float64, float64, int64, int64)
 	for _, c := range []struct {
 		name, want string
@@ -61,6 +62,7 @@ func TestSuspicion(t *testing.T) {
 }
 
 func TestSuspiciousStartsAndEndings(t *testing.T) {
+	t.Parallel()
 	var alerts []string
 	w := newWatcher(func(_ time.Time, text string) { alerts = append(alerts, text) })
 	now := time.Now()
@@ -81,6 +83,7 @@ func TestSuspiciousStartsAndEndings(t *testing.T) {
 }
 
 func TestSlowness(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name                     string
 		readyMs, networkMs, vmMs float64

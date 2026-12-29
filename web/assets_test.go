@@ -28,6 +28,7 @@ func get(t *testing.T, url string) (*http.Response, string) {
 }
 
 func TestFilesOfThePageHaveAVersion(t *testing.T) {
+	t.Parallel()
 	s := startSite(t, fakeInstallation(t), nil)
 	response, page := get(t, s.URL+"/")
 	if response.Header.Get("Cache-Control") != "no-store" {
@@ -56,6 +57,7 @@ func TestFilesOfThePageHaveAVersion(t *testing.T) {
 }
 
 func TestFilesAreCompressed(t *testing.T) {
+	t.Parallel()
 	s := startSite(t, fakeInstallation(t), nil)
 	_, page := get(t, s.URL+"/")
 	path := regexp.MustCompile(`assets/[0-9a-f]+/xterm/xterm.mjs`).FindString(page)
@@ -75,6 +77,7 @@ func TestFilesAreCompressed(t *testing.T) {
 }
 
 func TestVersionChangesWithEveryFile(t *testing.T) {
+	t.Parallel()
 	seen := map[string]bool{}
 	for _, files := range []fstest.MapFS{
 		{"a.js": {Data: []byte("1")}, "b.js": {Data: []byte("2")}},

@@ -24,6 +24,7 @@ func makePrograms(t *testing.T, directory string) {
 }
 
 func TestNamedDirectoryCanBeAnyPartOfAnInstallation(t *testing.T) {
+	t.Parallel()
 	for _, sub := range programDirectories {
 		top := t.TempDir()
 		makePrograms(t, filepath.Join(top, sub))
@@ -35,6 +36,7 @@ func TestNamedDirectoryCanBeAnyPartOfAnInstallation(t *testing.T) {
 }
 
 func TestNamedDirectoryIsNotReplacedByAnother(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	_, err := findInstallation(directory)
 	if err == nil || !strings.Contains(err.Error(), directory) {
@@ -48,6 +50,7 @@ func TestNamedDirectoryIsNotReplacedByAnother(t *testing.T) {
 }
 
 func TestRepositoryIsFoundDuringDevelopment(t *testing.T) {
+	t.Parallel()
 	directory, ok := repository()
 	if !ok {
 		t.Fatal("not found, although this was built without -trimpath")
@@ -58,6 +61,7 @@ func TestRepositoryIsFoundDuringDevelopment(t *testing.T) {
 }
 
 func TestFilesNearThePrograms(t *testing.T) {
+	t.Parallel()
 	top := t.TempDir()
 	makePrograms(t, filepath.Join(top, "lib"))
 	os.MkdirAll(filepath.Join(top, "images/playground"), 0o755)
@@ -71,6 +75,7 @@ func TestFilesNearThePrograms(t *testing.T) {
 }
 
 func TestDefaultCapacity(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ available, perVM, want int }{
 		{16000, 1500, 7}, {1000, 1500, 1}, {0, 1500, 1}, {10_000_000, 1500, 100},
 	} {
@@ -81,6 +86,7 @@ func TestDefaultCapacity(t *testing.T) {
 }
 
 func TestClientOf(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ header, value, want string }{
 		{"", "198.51.100.7", "192.0.2.1"}, // anybody can send a header
 		{"X-Visitor", "198.51.100.7", "198.51.100.7"},
@@ -98,6 +104,7 @@ func TestClientOf(t *testing.T) {
 }
 
 func TestReadingProc(t *testing.T) {
+	t.Parallel()
 	mib, err := memoryField("MemTotal:   2048 kB\nMemFree: 1 kB\n", "MemTotal")
 	if mib != 2 || err != nil {
 		t.Errorf("%d MiB, %v", mib, err)

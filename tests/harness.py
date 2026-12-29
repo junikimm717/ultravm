@@ -16,14 +16,17 @@ GUESTS = ROOT / "tests/guests"
 IMAGE = "test"
 CONSOLE = "console=ttyS0 quiet reboot=t panic=-1"
 PR_SET_CHILD_SUBREAPER = 36
-CHECKS = []  # what tests/run.py runs, as (name, function)
+CHECKS = []  # what tests/run.py runs, as (name, function, whether it has to run alone)
 
 
-def check(name):
-    """Register a function as a check. It gets a Tester, and raises CheckFailed if it fails."""
+def check(name, alone=False):
+    """Register a function as a check. It gets a Tester, and raises CheckFailed if it fails.
+
+    Others run at the same time, unless it changes what all of them use: the test image.
+    """
 
     def register(function):
-        CHECKS.append((name, function))
+        CHECKS.append((name, function, alone))
         return function
 
     return register
@@ -105,8 +108,11 @@ class Tester:
                 timeout=timeout,
                 env={**os.environ, **(environment or {})},
             )
-        except subprocess.TimeoutExpired:
-            raise CheckFailed(f"fvm {arguments[0]} did not finish in {timeout} s") from None
+        except subprocess.TimeoutExpired as error:
+            said = (error.stderr or b"").decode(errors="replace")[-300:]
+            raise CheckFailed(
+                f"fvm {arguments[0]} did not finish in {timeout} s, but said {said!r}"
+            ) from None
         done.stdout = done.stdout.decode(errors="replace").removesuffix("\n")
         done.stderr = done.stderr.decode(errors="replace").removesuffix("\n")
         return done

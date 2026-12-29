@@ -85,6 +85,7 @@ func (v visitorFiles) list(folder string) (int, fileListing, string) {
 }
 
 func TestUploadAndDownload(t *testing.T) {
+	t.Parallel()
 	v, _ := startFiles(t)
 	data := make([]byte, 5<<20+123)
 	rand.Read(data)
@@ -115,6 +116,7 @@ func TestUploadAndDownload(t *testing.T) {
 }
 
 func TestDownloadFolder(t *testing.T) {
+	t.Parallel()
 	v, _ := startFiles(t)
 	folder := filepath.Join(t.TempDir(), "project")
 	os.MkdirAll(filepath.Join(folder, "sub"), 0o755)
@@ -140,6 +142,7 @@ func TestDownloadFolder(t *testing.T) {
 }
 
 func TestListing(t *testing.T) {
+	t.Parallel()
 	v, b := startFiles(t)
 	folder := t.TempDir()
 	os.Mkdir(filepath.Join(folder, "zoo"), 0o755)
@@ -173,6 +176,7 @@ func TestListing(t *testing.T) {
 }
 
 func TestFilesNeedTheToken(t *testing.T) {
+	t.Parallel()
 	v, _ := startFiles(t)
 	request := v.downloadRequest("/etc/hostname")
 	request.Header.Set("Origin", "https://elsewhere.example")
@@ -189,6 +193,7 @@ func TestFilesNeedTheToken(t *testing.T) {
 }
 
 func TestBrokenUploadLeavesNoFile(t *testing.T) {
+	t.Parallel()
 	v, _ := startFiles(t)
 	file := filepath.Join(t.TempDir(), "file")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -210,6 +215,7 @@ func TestBrokenUploadLeavesNoFile(t *testing.T) {
 }
 
 func TestStalledDownloadsDoNotDisturbTheTerminal(t *testing.T) {
+	t.Parallel()
 	v, b := startFiles(t)
 	file := filepath.Join(t.TempDir(), "big")
 	if err := os.WriteFile(file, nil, 0o644); err != nil {
@@ -246,6 +252,7 @@ type nowhere struct{ io.Writer }
 func (nowhere) Close() error { return nil }
 
 func TestNonsenseFromTheVM(t *testing.T) {
+	t.Parallel()
 	frame := func(kind, stream byte, length uint32, payload string) string {
 		header := binary.LittleEndian.AppendUint32([]byte{kind, stream}, length)
 		return string(header) + payload

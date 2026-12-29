@@ -59,6 +59,9 @@ The guest is hostile, always. In `src/vmm/`:
   bug the fuzzer should find, plant one in `tests/fuzz/mutants.py` and see that it does.
 - A fixed bug gets a test that failed before the fix.
 - Tests clean up after themselves and need neither root nor a particular machine.
+- **Tests have to be quick**, or nobody runs them. Check a rule in the cheapest place where it can break: a function rather than a
+  VM, a VM rather than ten. Wait for an event, not for a time. Think twice before adding one that takes over 5 seconds.
+- Tests in `tests/` run at the same time. If one changes what others use, such as the test image, register it with `alone=True`.
 
 ## Speed
 
@@ -72,10 +75,20 @@ The guest is hostile, always. In `src/vmm/`:
 - The README answers: what is this, how do I use it, what should I know before trusting it. The rest goes to `docs/`.
 - Claims come with their limits. Untested is called untested.
 
-## Before you finish
+## What to run, and when
 
-    make            # builds everything
-    make lint       # formatting, layout, licences, links
-    make test       # runs real virtual machines, takes about a minute
+Check your work, but do not run everything after every change. Each line includes only what can break by it.
 
-After changes to `src/vmm/` also run `make fuzz`, and after changes to `web/` also `make test-web`.
+| When | What | Takes |
+|---|---|---|
+| While you work | The tests of what you change: `tests/run.sh --only TEXT`, where TEXT is part of their names. `cd web && go test -run NAME .` | seconds |
+| Before a commit | `make lint`, and `make test` once | 25 s |
+| ... if you changed `web/`, or `src/agent/multiplexer.*` | `make test-web` | 15 s |
+| ... if you changed how `fastvm` handles data of the guest | `make fuzz` | 1 min |
+| ... if you changed its filters or the rules for direct connections | `make test-policy` | 1 min |
+| ... if you changed the fuzzer, or added a device | `tests/fuzz/mutants.py devices` | 2 min |
+| Before a release | `make release-check` | minutes |
+
+- Only text changed? `make lint` is enough. But run the commands that you document.
+- A test failed once and passes now? Find out why before you go on. Repeating is for finding rare failures, not for being sure.
+- Commit only after looking at the results.

@@ -118,6 +118,7 @@ Some things to know:
 ## Known limits
 
 - **KVM bugs and leaks through the processor's caches** are not covered by any of these layers.
+- **A VM can keep you waiting.** It may hang, or never answer. Give `exec`, `pull` and `save` a time limit with `-t`.
 - **Exit statuses are claims by the guest.** A command can itself end with 123, 124 or 125, or with 0 after a failure.
 - **No limit on CPU time or network traffic.** Use the host's tools, such as cgroups, if you need one. The number of VMs and their
   memory are only limited if you [set limits](many-vms.md).
