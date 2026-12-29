@@ -20,10 +20,15 @@ const longestTiming = 10 * time.Minute
 type browserTiming struct {
 	// All from opening the page, or from asking for another VM. Page and connection load at the
 	// same time, so these do not add up.
-	DocumentMs float64 // until the page itself has arrived; not for another VM
+	RequestMs  float64 // until the browser asked for the page. These two not for another VM
+	DocumentMs float64 // until the page itself has arrived
 	PageMs     float64 // until its code has loaded and the terminal shows
+	OpenMs     float64 // until the new connection was open
 	ConnectMs  float64 // until the server has answered on the new connection
 	ReadyMs    float64 // until there is a prompt
+
+	// How long Cloudflare waited for the page from us, if it is in between. A duration.
+	OriginMs float64
 
 	KeyMs float64 // from a key press until it shows; median of the last ones
 }
@@ -73,7 +78,8 @@ func (l *latency) answered(timing browserTiming) {
 	}
 	l.network, l.askedAt = time.Since(l.askedAt), time.Time{}
 	for _, value := range []*float64{
-		&timing.DocumentMs, &timing.PageMs, &timing.ConnectMs, &timing.ReadyMs, &timing.KeyMs,
+		&timing.RequestMs, &timing.OriginMs, &timing.DocumentMs, &timing.PageMs,
+		&timing.OpenMs, &timing.ConnectMs, &timing.ReadyMs, &timing.KeyMs,
 	} {
 		*value = min(max(*value, 0), float64(longestTiming.Milliseconds()))
 	}
@@ -115,7 +121,8 @@ func (l *latency) describe(e *event) {
 	if !l.askedAt.IsZero() {
 		network = max(network, time.Since(l.askedAt)) // it is at least that slow by now
 	}
-	e.DocumentMs = l.browser.DocumentMs
+	e.RequestMs, e.OriginMs = l.browser.RequestMs, l.browser.OriginMs
+	e.DocumentMs, e.OpenMs = l.browser.DocumentMs, l.browser.OpenMs
 	e.PageMs, e.ConnectMs = l.browser.PageMs, l.browser.ConnectMs
 	e.ReadyMs, e.KeyMs = l.browser.ReadyMs, l.browser.KeyMs
 	e.NetworkMs, e.VMMs = milliseconds(network), milliseconds(l.vm)

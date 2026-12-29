@@ -131,6 +131,7 @@ function start() {
         whenShown();
       });
     },
+    open: () => current.isOpen(),
     timing: () => current.values(),
     running: (secondsLeft) => {
       current.isConnected();

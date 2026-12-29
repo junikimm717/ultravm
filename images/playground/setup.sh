@@ -44,7 +44,10 @@ alias ls='ls --color=auto' ll='ls -lh' la='ls -lAh' grep='grep --color=auto' pyt
 alias goodies='cat /etc/goodies'
 HISTCONTROL=ignoreboth
 PS1='\[\e[1;32m\]\u@\h\[\e[0m\]:\[\e[1;34m\]\w\[\e[0m\]\$ '
-. /usr/share/bash-completion/bash_completion
+# Login shells have loaded this already, and it takes longer than starting bash
+if [ -z "${BASH_COMPLETION_VERSINFO-}" ]; then
+    . /usr/share/bash-completion/bash_completion
+fi
 . /usr/share/doc/fzf/examples/key-bindings.bash 2>/dev/null || true
 EOF
 

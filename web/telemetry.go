@@ -37,7 +37,10 @@ type event struct {
 
 	// Until it was usable. See browserTiming
 	ReadyMs    float64 `json:"ready_ms,omitempty"`
+	RequestMs  float64 `json:"request_ms,omitempty"`
 	DocumentMs float64 `json:"document_ms,omitempty"`
+	OriginMs   float64 `json:"origin_ms,omitempty"`
+	OpenMs     float64 `json:"open_ms,omitempty"`
 	PageMs     float64 `json:"page_ms,omitempty"`
 	ConnectMs  float64 `json:"connect_ms,omitempty"`
 	StartMs    float64 `json:"start_ms,omitempty"` // of the VM, until its first output

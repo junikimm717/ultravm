@@ -7,6 +7,9 @@ const REMEMBERED_KEYS = 15;
 export class Timing {
   #from; // when the visitor asked for this computer
   #documentMs = 0;
+  #requestMs = 0;
+  #originMs = 0;
+  #openMs = 0;
   #pageMs = 0;
   #connectMs = 0;
   #readyMs = 0;
@@ -17,7 +20,11 @@ export class Timing {
   constructor(isFirst) {
     this.#from = isFirst ? 0 : performance.now();
     if (isFirst) {
-      this.#documentMs = performance.getEntriesByType("navigation")[0]?.responseEnd ?? 0;
+      const [navigation] = performance.getEntriesByType("navigation");
+      const origin = navigation?.serverTiming?.find(({ name }) => name === "cfOrigin");
+      this.#requestMs = navigation?.requestStart ?? 0;
+      this.#documentMs = navigation?.responseEnd ?? 0;
+      this.#originMs = origin?.duration ?? 0;
     }
   }
 
@@ -27,6 +34,10 @@ export class Timing {
 
   pageIsReady() {
     this.#pageMs ||= this.#passed();
+  }
+
+  isOpen() {
+    this.#openMs ||= this.#passed();
   }
 
   isConnected() {
@@ -60,8 +71,11 @@ export class Timing {
     const sorted = this.#keys.toSorted((a, b) => a - b);
     const keyMs = sorted[Math.floor(sorted.length / 2)] ?? 0;
     return {
+      requestMs: this.#requestMs,
+      originMs: this.#originMs,
       documentMs: this.#documentMs,
       pageMs: this.#pageMs,
+      openMs: this.#openMs,
       connectMs: this.#connectMs,
       readyMs: this.#readyMs,
       keyMs,

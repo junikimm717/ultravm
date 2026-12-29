@@ -20,6 +20,7 @@ const session = new Session(process.argv[2], { rows: 24, columns: 80 }, {
     screen += Buffer.from(bytes).toString("latin1");
     setTimeout(whenShown, 1); // like a terminal, which needs some time
   },
+  open() {},
   running() {},
   lost() {
     losses++;

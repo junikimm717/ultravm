@@ -38,8 +38,9 @@ export class Session {
   #lostAt = 0;
   #grace = 30_000; // ms. The server says how long it really is
 
-  // on.output(bytes, whenShown), on.running(secondsLeft), on.lost(), on.sample(sample),
-  // on.ended(message), and on.timing(), which returns what the page has measured
+  // on.output(bytes, whenShown), on.open() for every connection, on.running(secondsLeft),
+  // on.lost(), on.sample(sample), on.ended(message), and on.timing(), which returns what the page
+  // has measured
   constructor(url, size, on) {
     this.#url = url;
     this.#size = size;
@@ -105,6 +106,7 @@ export class Session {
     this.#silenceLimit = CONNECT_LIMIT;
     this.#noteSign();
     socket.onopen = () => {
+      this.#on.open();
       const hello = { type: "hello", session: this.#token, bytes: this.#received };
       socket.send(JSON.stringify({ ...hello, ...this.#size }));
     };
