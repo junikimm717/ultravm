@@ -28,5 +28,8 @@ int exit_code(int wait_status);
 // without this.
 void survive_broken_pipes(void);
 
+// Then processes that we start disappear by themselves when they end.
+void forget_children(void);
+
 void close_fd(int *fd);
 int set_fd(int fd, int operation, long argument);

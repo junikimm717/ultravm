@@ -32,6 +32,10 @@ void show_messages(const struct vm *vm, int patience);
 // Returns -1 if there is no running VM of that name.
 int connect_to_vm(const char *name);
 
+// A direct connection to the agent, of which there can be many. protocol.h says how to use it.
+// Returns -1 if there is no running VM of that name.
+int connect_directly(const char *name);
+
 // Writes the path of the snapshot that a VM was started from.
 void read_snapshot_path(char *path, size_t size, const char *name);
 

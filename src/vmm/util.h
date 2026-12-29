@@ -34,3 +34,7 @@ int parse_inherited_fd(const char *text);
 // Create a Unix stream socket and fill in the address for `path`.
 struct sockaddr_un;
 int unix_socket(const char *path, struct sockaddr_un *address);
+
+// Both return a non-blocking stream socket. The first one creates it, for clients to connect to.
+int listen_on(const char *path);
+int inherited_stream_socket(char option, const char *number);

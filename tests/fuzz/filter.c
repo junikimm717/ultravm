@@ -50,6 +50,11 @@ static const struct configuration {
 	.devices = {{.type = VIRTIO_ID_BLOCK, .disk.read_only = true}, {.type = VIRTIO_ID_NET}},
     },
     {
+	.name = "only direct connections (-V)",
+	.device_count = 1,
+	.devices = {{.type = VIRTIO_ID_VSOCK}},
+    },
+    {
 	.name = "while a snapshot can be taken (-s)",
 	.can_save_snapshot = true,
 	.device_count = 1,

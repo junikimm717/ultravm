@@ -6,6 +6,7 @@
 #include "virtio_blk.h"
 #include "virtio_console.h"
 #include "virtio_net.h"
+#include "virtio_vsock.h"
 
 #include <linux/virtio_mmio.h>
 #include <string.h>
@@ -50,6 +51,8 @@ static uint32_t queue_count(const struct virtio_device *device)
 		return NETWORK_QUEUE_COUNT;
 	case VIRTIO_ID_CONSOLE:
 		return CONSOLE_QUEUE_COUNT;
+	case VIRTIO_ID_VSOCK:
+		return VSOCK_QUEUE_COUNT;
 	}
 	return 1;
 }
@@ -61,6 +64,8 @@ static uint32_t read_config(const struct virtio_device *device, uint32_t offset)
 		return virtio_net_read_config(device, offset);
 	case VIRTIO_ID_CONSOLE:
 		return virtio_console_read_config(offset);
+	case VIRTIO_ID_VSOCK:
+		return virtio_vsock_read_config(offset);
 	}
 	return virtio_blk_read_config(device, offset);
 }
@@ -133,6 +138,8 @@ static void set_status(struct virtio_device *device, uint32_t status)
 		device->accepted_features = 0;
 		if (device->type == VIRTIO_ID_CONSOLE)
 			virtio_console_reset();
+		else if (device->type == VIRTIO_ID_VSOCK)
+			virtio_vsock_reset();
 	}
 	if (virtio_has_thread(device) && status & VIRTIO_CONFIG_S_DRIVER_OK) {
 		if (device->type == VIRTIO_ID_NET)

@@ -2,11 +2,12 @@
 // A malicious guest for libFuzzer: it attacks the device code of fastvm with generated input.
 //
 // It controls all of guest RAM, every access to ports and device registers, and what arrives from
-// the network or from the client of the byte channel. Guest RAM is a heap block of exactly the
+// the network or from clients on the host. Guest RAM is a heap block of exactly the
 // right size, so AddressSanitizer notices every access outside of it.
 //
 // With RACE=1 in the environment, a second CPU keeps rewriting descriptors while the devices parse
-// them, to find values that are read twice. With CHANNEL=1, only the byte channel is tested.
+// them, to find values that are read twice. With CHANNEL=1, only the byte channel is tested,
+// and with DIRECT=1 only direct connections.
 #define _GNU_SOURCE
 #include "exits.h"
 #include "guest_memory.h"
@@ -15,6 +16,9 @@
 #include "virtio.h"
 #include "virtio_console.h"
 #include "virtio_net.h"
+#include "virtio_vsock.h"
+
+#include "util.h"
 
 #include <linux/virtio_blk.h>
 #include <linux/virtio_mmio.h>
@@ -96,12 +100,57 @@ static void access_port(uint16_t port, uint32_t value, int size, bool is_write)
 
 // ---- operations
 
+// The same for direct connections. A bug here may do no harm that a tool could see: the buffer is a
+// ring, so that too much data only overwrites older data. So check that none was accepted.
+static void run_direct_thread(void)
+{
+	static uint8_t received[128 << 10];
+	for (int i = 0; i < VSOCK_MAX_CONNECTIONS; i++) {
+		struct vsock_connection *connection = &vsock.connections[i];
+		struct pollfd waiting = {.fd = connection->fd};
+		if (virtio_vsock_wants(connection, &waiting.events) && poll(&waiting, 1, 0) > 0)
+			virtio_vsock_note(connection, waiting.revents);
+	}
+	virtio_vsock_process(&devices.list[OTHER_DEVICE]);
+	for (int i = 0; i < VSOCK_MAX_CONNECTIONS; i++) {
+		const struct vsock_connection *connection = &vsock.connections[i];
+		if (connection->fd >= 0 &&
+		    connection->received - connection->passed_on > VSOCK_BUFFER_SIZE)
+			abort();
+	}
+	for (int i = 0; i < CLIENT_COUNT && !test_vm.clients_are_slow; i++)
+		while (recv(test_vm.clients[i], received, sizeof(received), MSG_DONTWAIT) > 0)
+			;
+}
+
+// A client leaves, stops sending, or sends something.
+static void act_as_client(uint8_t operation)
+{
+	static const uint8_t data[70000];
+	int number = operation >> 4 & 3;
+	uint8_t choice = next_u8();
+	if (choice < 30) {
+		close(test_vm.clients[number]);
+		test_vm_connect_client(number);
+	} else if (choice < 50) {
+		shutdown(test_vm.clients[number], SHUT_WR);
+	} else {
+		size_t length = choice < 100 ? next_u16() : choice;
+		send(test_vm.clients[number], data, length, MSG_DONTWAIT | MSG_NOSIGNAL);
+	}
+	run_direct_thread();
+}
+
 // What the thread of the device does when it is woken up. Afterwards, the peer reads everything.
 static void run_device_thread(void)
 {
 	static uint8_t received[128 << 10];
 	bool wants_input, wants_output;
 	struct virtio_device *device = &devices.list[OTHER_DEVICE];
+	if (test_vm.has_direct) {
+		run_direct_thread();
+		return;
+	}
 	if (test_vm.has_channel)
 		virtio_console_process(device, &wants_input, &wants_output);
 	else
@@ -152,14 +201,14 @@ static void configure_queue(int device, int queue)
 // luck.
 static uint32_t next_buffer_length(uint8_t choice)
 {
-	static const uint32_t interesting[] = {0,  1,  10,  11,   12,   13,    15,   16,
-					       17, 26, 512, 1514, 4096, 40000, 65535};
+	static const uint32_t interesting[] = {0,  1,  10, 11,  12,   13,   15,    16,    17,   26,
+					       43, 44, 45, 512, 1514, 4096, 40000, 65535, 65580};
 	if (choice < 40)
 		return next_u32();
 	if (choice < 80)
 		return next_u16();
 	if (choice < 230)
-		return interesting[choice % 15];
+		return interesting[choice % ARRAY_SIZE(interesting)];
 	return next_u8();
 }
 
@@ -192,6 +241,30 @@ static void write_disk_header(uint64_t address, bool any_sector)
 		memcpy(target, &header, sizeof(header));
 }
 
+static void write_packet_header(uint64_t address)
+{
+	static const uint32_t amounts[] = {0,     1,     10,    44,         4096,
+					   65535, 65536, 65537, 0x7fffffff, ~0u};
+	uint8_t choice = next_u8();
+	struct virtio_vsock_hdr header = {
+	    .src_cid = 3,
+	    .dst_cid = 2,
+	    .src_port = VSOCK_AGENT_PORT,
+	    .dst_port = 0x10000 + choice % (CLIENT_COUNT + 2),
+	    .len = amounts[next_u8() % ARRAY_SIZE(amounts)],
+	    .type = VIRTIO_VSOCK_TYPE_STREAM,
+	    .op = next_u8() % 9,
+	    .flags = choice >> 6,
+	    .buf_alloc = amounts[next_u8() % ARRAY_SIZE(amounts)],
+	    .fwd_cnt = amounts[next_u8() % ARRAY_SIZE(amounts)],
+	};
+	if (choice % 16 == 0) // damage any of these
+		((uint8_t *)&header)[next_u8() % sizeof(header)] = next_u8();
+	void *target = guest_pointer(address, sizeof(header));
+	if (target)
+		memcpy(target, &header, sizeof(header));
+}
+
 static void write_control_message(uint64_t address)
 {
 	struct virtio_console_control message = {.id = 1, .value = 1};
@@ -216,7 +289,7 @@ static bool add_descriptor(int device, int queue, uint16_t head, int position, b
 	descriptor.addr = next_buffer_address(address_choice, descriptor.len);
 	// The first buffer holds a header. Often try one that is too short, at the end of RAM.
 	if (position == 0 && (flags & 0x18) == 0x18) {
-		descriptor.len = length_choice % 16;
+		descriptor.len = length_choice % (test_vm.has_direct ? 48 : 16);
 		descriptor.addr = guest_address(RAM_SIZE - descriptor.len);
 	}
 	descriptor.flags =
@@ -228,7 +301,9 @@ static bool add_descriptor(int device, int queue, uint16_t head, int position, b
 	if (position == 0 && address_choice < 128) {
 		if (device == DISK)
 			write_disk_header(descriptor.addr, flags & 1);
-		else if (queue == 3) // control messages from the guest
+		else if (test_vm.has_direct && queue == 1)
+			write_packet_header(descriptor.addr);
+		else if (test_vm.has_channel && queue == 3) // control messages from the guest
 			write_control_message(descriptor.addr);
 	}
 	memcpy(target, &descriptor, sizeof(descriptor));
@@ -371,7 +446,10 @@ static void perform_operation(uint8_t operation)
 		break;
 	case 9:
 	case 10:
-		send_frame_to_guest(operation);
+		if (test_vm.has_direct)
+			act_as_client(operation);
+		else
+			send_frame_to_guest(operation);
 		break;
 	case 11:
 		access_any_port(operation);

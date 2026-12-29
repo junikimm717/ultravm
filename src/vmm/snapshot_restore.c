@@ -11,6 +11,7 @@
 #include "vcpu.h"
 #include "virtio_blk.h"
 #include "virtio_console.h"
+#include "virtio_vsock.h"
 
 #include <fcntl.h>
 #include <pthread.h>
@@ -90,7 +91,7 @@ static void restore_channel(struct virtio_device *device, const char *specificat
 void snapshot_restore_devices(const struct restored_connections *connections)
 {
 	const struct snapshot_header *header = snapshot.header;
-	bool has_network = false, has_channel = false;
+	bool has_network = false, has_channel = false, has_direct = false;
 	int disk_count = 0;
 	devices = header->devices;
 	for (int i = 0; i < devices.count; i++) {
@@ -105,6 +106,10 @@ void snapshot_restore_devices(const struct restored_connections *connections)
 		} else if (device->type == VIRTIO_ID_CONSOLE) {
 			has_channel = true;
 			restore_channel(device, connections->channel);
+		} else if (device->type == VIRTIO_ID_VSOCK) {
+			has_direct = true;
+			virtio_vsock_connect(device,
+					     connections->direct ? connections->direct : "none");
 		} else {
 			has_network = true;
 			network_reconnect(device, connections->network);
@@ -112,6 +117,8 @@ void snapshot_restore_devices(const struct restored_connections *connections)
 	}
 	if (connections->channel && !has_channel)
 		die("the snapshot was taken without -x, so it is not possible now");
+	if (connections->direct && !has_direct)
+		die("the snapshot was taken without -V, so it is not possible now");
 	if (connections->disk_count > disk_count)
 		die("the snapshot has only %d disks", disk_count);
 	if (network_is_wanted(connections->network) && !has_network)

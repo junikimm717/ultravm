@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Starts VMs, and keeps track of those that stay running.
 //
-// Each of those has three files in a private directory: NAME.sock, on which the VM accepts clients,
-// NAME.pid, and NAME.from, with the path of the snapshot that it was started from.
+// Each of those has some files in a private directory: NAME.sock, on which the VM accepts clients
+// for commands, NAME.direct, on which it accepts those of direct connections, NAME.pid, and
+// NAME.from, with the path of the snapshot that it was started from.
 #define _GNU_SOURCE
 #include "vm.h"
 
@@ -30,10 +31,13 @@
 #define NAME_CHARACTERS "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-"
 #define NAME_MAX_LENGTH 40
 
-// Where fastvm finds its end of the channel, and its place
+// Where fastvm finds its files. list_arguments() tells it.
 #define CHANNEL_FD 3
 #define PLACE_FD 4
-#define PLACE_FD_TEXT "4"
+#define DIRECT_FD 5
+
+// From here on, file descriptors are not in the way of those
+#define FIRST_FREE_FD 10
 
 // Refuses a directory that somebody else could have prepared for us, as is possible in /tmp.
 static const char *runtime_directory(void)
@@ -74,12 +78,12 @@ static void check_name(const char *name)
 		    name, NAME_MAX_LENGTH);
 }
 
-static struct sockaddr_un socket_address(const char *name)
+static struct sockaddr_un socket_address(const char *name, const char *extension)
 {
 	struct sockaddr_un address = {.sun_family = AF_UNIX};
 	check_name(name);
-	int length = snprintf(address.sun_path, sizeof(address.sun_path), "%s/%s.sock",
-			      runtime_directory(), name);
+	int length = snprintf(address.sun_path, sizeof(address.sun_path), "%s/%s.%s",
+			      runtime_directory(), name, extension);
 	if (length >= (int)sizeof(address.sun_path))
 		die("the path %s/%s.sock is too long: use a shorter name or XDG_RUNTIME_DIR",
 		    runtime_directory(), name);
@@ -103,11 +107,10 @@ static void write_vm_file(const char *name, const char *extension, const char *t
 
 static void forget_vm(const char *name)
 {
-	struct sockaddr_un address = socket_address(name);
-	unlink(address.sun_path);
-	for (int i = 0; i < 2; i++) {
+	static const char *const extensions[] = {"sock", "direct", "pid", "from"};
+	for (size_t i = 0; i < sizeof(extensions) / sizeof(*extensions); i++) {
 		char path[PATH_MAX];
-		vm_file_path(path, sizeof(path), name, i ? "pid" : "from");
+		vm_file_path(path, sizeof(path), name, extensions[i]);
 		unlink(path);
 	}
 }
@@ -121,17 +124,26 @@ static void find_hypervisor(char *path, size_t size)
 		path_next_to_fvm(path, size, "fastvm");
 }
 
-// list needs room for 14 pointers. The last one is NULL.
-static void list_arguments(char **list, const char *snapshot, char *channel_spec, int place,
+// What a VM gets from us, as open files. -1 for those that it does not get.
+struct vm_files {
+	int channel;       // a socket, connected to the only client or listening
+	bool is_listening; // the channel is, and the VM stays when clients leave
+	int direct;        // a listening socket
+	int place;
+};
+
+// list needs room for 16 pointers. The last one is NULL.
+static void list_arguments(char **list, const char *snapshot, const struct vm_files *vm_files,
 			   const struct vm_options *options)
 {
 	const char *sandbox = getenv("FVM_SANDBOX");
 	const char *pairs[][2] = {
 	    {"-r", snapshot},
-	    {"-x", channel_spec},
+	    {"-x", vm_files->is_listening ? "listenfd:3" : "fd:3"},
+	    {"-V", vm_files->direct >= 0 ? "listenfd:5" : NULL},
 	    {"-n", options->network},
 	    {"-q", options->write_budget},
-	    {"-l", place >= 0 ? PLACE_FD_TEXT : NULL},
+	    {"-l", vm_files->place >= 0 ? "4" : NULL},
 	    {"-S", sandbox && *sandbox ? sandbox : NULL},
 	};
 	*list++ = "fastvm";
@@ -147,8 +159,8 @@ static void list_arguments(char **list, const char *snapshot, char *channel_spec
 // Whoever captures our output waits until nobody can write to it any more. A VM that stays running
 // must therefore not have our stdout or stderr. Its messages come through a pipe instead. Once we
 // have exited nobody reads that, which fastvm ignores.
-static void redirect_files(posix_spawn_file_actions_t *files, int channel, int messages, int place,
-			   bool show_console)
+static void redirect_files(posix_spawn_file_actions_t *files, const struct vm_files *vm_files,
+			   int messages, bool show_console)
 {
 	posix_spawn_file_actions_addopen(files, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
 	if (show_console) {
@@ -157,9 +169,12 @@ static void redirect_files(posix_spawn_file_actions_t *files, int channel, int m
 		posix_spawn_file_actions_addopen(files, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
 		posix_spawn_file_actions_adddup2(files, messages, STDERR_FILENO);
 	}
-	posix_spawn_file_actions_adddup2(files, channel, CHANNEL_FD);
-	if (place >= 0) // last, because the channel may have this number until now
-		posix_spawn_file_actions_adddup2(files, place, PLACE_FD);
+	posix_spawn_file_actions_adddup2(files, vm_files->channel, CHANNEL_FD);
+	// The others last, because the channel may have one of these numbers until now
+	if (vm_files->place >= 0)
+		posix_spawn_file_actions_adddup2(files, vm_files->place, PLACE_FD);
+	if (vm_files->direct >= 0)
+		posix_spawn_file_actions_adddup2(files, vm_files->direct, DIRECT_FD);
 }
 
 // How much memory the VM may use at most, in MiB. What it writes to its disk is kept in memory,
@@ -178,21 +193,21 @@ static long most_memory(const char *snapshot, const struct vm_options *options)
 	return (start.ram_size >> 20) + strtol(options->write_budget, NULL, 10);
 }
 
+// Closes the files here, except for the channel.
 static struct vm start_vm(const char *snapshot, const struct vm_options *options,
-			  const char *channel_type, int channel, int place, bool in_background)
+			  const struct vm_files *vm_files, bool in_background)
 {
-	char program[PATH_MAX + 16], channel_spec[32];
-	char *arguments[14];
+	char program[PATH_MAX + 16];
+	char *arguments[16];
 	find_hypervisor(program, sizeof(program));
-	snprintf(channel_spec, sizeof(channel_spec), "%s:%d", channel_type, CHANNEL_FD);
-	list_arguments(arguments, snapshot, channel_spec, place, options);
+	list_arguments(arguments, snapshot, vm_files, options);
 
 	int messages[2]; // for reading, for writing
 	if (pipe2(messages, O_CLOEXEC))
 		die("cannot make a pipe: %s", strerror(errno));
 	posix_spawn_file_actions_t files;
 	posix_spawn_file_actions_init(&files);
-	redirect_files(&files, channel, messages[1], place, options->show_console);
+	redirect_files(&files, vm_files, messages[1], options->show_console);
 	posix_spawnattr_t attributes;
 	posix_spawnattr_init(&attributes);
 	if (in_background)
@@ -206,8 +221,10 @@ static struct vm start_vm(const char *snapshot, const struct vm_options *options
 	posix_spawn_file_actions_destroy(&files);
 	posix_spawnattr_destroy(&attributes);
 	close(messages[1]);
-	if (place >= 0)
-		close(place);
+	if (vm_files->place >= 0)
+		close(vm_files->place);
+	if (vm_files->direct >= 0)
+		close(vm_files->direct);
 	return vm;
 }
 
@@ -217,7 +234,8 @@ struct vm start_private_vm(const char *snapshot, const struct vm_options *option
 	int ends[2];
 	if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends))
 		die("cannot make a socket: %s", strerror(errno));
-	struct vm vm = start_vm(snapshot, options, "fd", ends[1], place, false);
+	const struct vm_files vm_files = {.channel = ends[1], .direct = -1, .place = place};
+	struct vm vm = start_vm(snapshot, options, &vm_files, false);
 	close(ends[1]);
 	*channel = ends[0];
 	return vm;
@@ -229,25 +247,38 @@ static void refuse_name_in_use(const char *name)
 		die("a VM named %s is already running (to stop it: fvm stop %s)", name, name);
 }
 
+static int listen_for_clients(const char *name, const char *extension)
+{
+	struct sockaddr_un address = socket_address(name, extension);
+	unlink(address.sun_path);
+	int low = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	int listener = fcntl(low, F_DUPFD_CLOEXEC, FIRST_FREE_FD);
+	close(low);
+	if (bind(listener, (struct sockaddr *)&address, sizeof(address)) || listen(listener, 64))
+		die("cannot listen on %s: %s", address.sun_path, strerror(errno));
+	return listener;
+}
+
 struct vm start_named_vm(const char *snapshot, const struct vm_options *options, const char *name)
 {
-	struct sockaddr_un address = socket_address(name);
 	refuse_name_in_use(name);
 	// Before locking the directory: otherwise nobody could stop a VM while we wait
 	int place = take_place(most_memory(snapshot, options), options->patience);
 	int lock = lock_runtime_directory();
 	refuse_name_in_use(name); // again, because now it stays that way
-	unlink(address.sun_path);
 
 	umask(077);
-	int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-	if (bind(listener, (struct sockaddr *)&address, sizeof(address)) || listen(listener, 16))
-		die("cannot listen on %s: %s", address.sun_path, strerror(errno));
+	const struct vm_files vm_files = {
+	    .channel = listen_for_clients(name, "sock"),
+	    .is_listening = true,
+	    .direct = listen_for_clients(name, "direct"),
+	    .place = place,
+	};
 	char *full_path = realpath(snapshot, NULL);
 	write_vm_file(name, "from", full_path ? full_path : snapshot);
 	free(full_path);
-	struct vm vm = start_vm(snapshot, options, "listenfd", listener, place, true);
-	close(listener);
+	struct vm vm = start_vm(snapshot, options, &vm_files, true);
+	close(vm_files.channel);
 
 	char pid[16];
 	snprintf(pid, sizeof(pid), "%d", vm.pid);
@@ -268,15 +299,25 @@ void show_messages(const struct vm *vm, int patience)
 	}
 }
 
-int connect_to_vm(const char *name)
+static int connect_to_socket(const char *name, const char *extension)
 {
-	struct sockaddr_un address = socket_address(name);
+	struct sockaddr_un address = socket_address(name, extension);
 	int connection = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	if (connect(connection, (struct sockaddr *)&address, sizeof(address))) {
 		close(connection);
 		return -1;
 	}
 	return connection;
+}
+
+int connect_to_vm(const char *name)
+{
+	return connect_to_socket(name, "sock");
+}
+
+int connect_directly(const char *name)
+{
+	return connect_to_socket(name, "direct");
 }
 
 // The VM may have ended long ago, and its process number may belong to something else by now.

@@ -8,6 +8,7 @@
 
 #include <linux/eventpoll.h>
 
+#include "direct.h"
 #include "disk.h"
 #include "multiplexer.h"
 #include "process.h"
@@ -375,6 +376,7 @@ int main(int argc, char **argv)
 		return send_disk();
 	if (argc == 2 && !strcmp(argv[1], "prepare-disk"))
 		return prepare_disk();
+	start_direct_service(); // before the snapshot, so that every VM has it from the start
 	port_changes = syscall(__NR_epoll_create1, 0);
 	if (!accept_next_client()) {
 		dprintf(2, "fvm-agent: no channel to the host; start the VM with -x\n");

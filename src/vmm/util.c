@@ -12,6 +12,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
@@ -84,4 +85,27 @@ int unix_socket(const char *path, struct sockaddr_un *address)
 		die("%s: the path is too long for a socket", path);
 	strcpy(address->sun_path, path);
 	return CHECK(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
+}
+
+int listen_on(const char *path)
+{
+	struct sockaddr_un address;
+	int fd = unix_socket(path, &address);
+	mode_t old_mask = umask(077);
+	if (bind(fd, (struct sockaddr *)&address, sizeof(address)) || listen(fd, 8))
+		die_errno("cannot listen on %s", path);
+	umask(old_mask);
+	CHECK(fcntl(fd, F_SETFL, O_RDWR | O_NONBLOCK));
+	return fd;
+}
+
+int inherited_stream_socket(char option, const char *number)
+{
+	int fd = parse_inherited_fd(number);
+	int type;
+	socklen_t length = sizeof(type);
+	if (fd < 0 || getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &length) || type != SOCK_STREAM)
+		die("-%c: %s is not an open stream socket", option, number);
+	CHECK(fcntl(fd, F_SETFL, O_RDWR | O_NONBLOCK));
+	return fd;
 }

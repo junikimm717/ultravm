@@ -35,6 +35,16 @@
 #define FRAME_MAX_PAYLOAD 65536
 #define FRAME_MAX_SIZE (FRAME_HEADER_SIZE + FRAME_MAX_PAYLOAD)
 
+// Direct connections (fastvm -V) work besides all this, as many as needed at the same time. The
+// host starts with what it wants, in one byte.
+#define DIRECT_PORT 1024 // of the VM's vsock, on which the agent listens. fastvm knows it as well
+// Followed by a port, 2 bytes, little endian. The agent connects to it inside the VM, and answers
+// with 0, or else an error number in one byte. After the 0, the connection is that to the port.
+#define DIRECT_FORWARD 'F'
+// The agent answers with all ports that somebody listens on, 2 bytes each, little endian, and 0 at
+// the end. The connection then stays, so that the host notices when the VM is gone.
+#define DIRECT_LIST 'L'
+
 // Limits for one command. The host checks them, because the agent ignores what goes beyond.
 #define COMMAND_MAX_ARGUMENTS 4096
 #define COMMAND_MAX_VARIABLES 256

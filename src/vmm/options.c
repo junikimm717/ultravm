@@ -61,6 +61,9 @@ static const char usage_text[] =
     "       listenfd:N, listen:PATH\n"
     "                 clients of a listening socket, one after the other\n"
     "       none      nothing\n"
+    "  -V SOCKET      direct connections to a program in the guest that listens on port 1024 of\n"
+    "                 its vsock. Every client of the socket gets one. The guest cannot open any\n"
+    "       listenfd:N, listen:PATH, none\n"
     "\n"
     "Running many VMs:\n"
     "  -l FD          keep this open file descriptor until the VM has ended and its memory is\n"
@@ -159,6 +162,9 @@ static void parse_option(struct options *options, int option, char *value)
 	case 'x':
 		options->channel = value;
 		break;
+	case 'V':
+		options->direct = value;
+		break;
 	case 'l':
 		options->place_fd = parse_place(value);
 		break;
@@ -216,7 +222,7 @@ struct options parse_command_line(int argc, char **argv)
 	    .disk_write_budget_mib = 4096,
 	};
 	int option;
-	while ((option = getopt(argc, argv, "k:i:a:m:p:d:n:x:l:s:r:W:q:S:c:vP:")) != -1)
+	while ((option = getopt(argc, argv, "k:i:a:m:p:d:n:x:V:l:s:r:W:q:S:c:vP:")) != -1)
 		parse_option(&options, option, optarg);
 	if (optind < argc)
 		die("unexpected argument '%s'; fastvm -h shows the options", argv[optind]);

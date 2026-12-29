@@ -39,6 +39,7 @@ struct device_summary {
 	bool has_disk_file, has_writable_disk_file; // not counting private copies, which are memory
 	bool has_network, has_tap;
 	bool has_channel;
+	bool has_direct; // connections (-V)
 };
 
 // A comparison skips `if_true` or `if_false` instructions.
@@ -84,6 +85,8 @@ static struct device_summary summarize_devices(void)
 			summary.has_writable_disk_file |= !device->disk.read_only;
 		} else if (device->type == VIRTIO_ID_CONSOLE) {
 			summary.has_channel = true;
+		} else if (device->type == VIRTIO_ID_VSOCK) {
+			summary.has_direct = true;
 		} else if (device->type == VIRTIO_ID_NET) {
 			summary.has_network = true;
 			summary.has_tap |= !device->network.is_stream;
@@ -133,6 +136,8 @@ static void allow_device_calls(struct syscall_filter *filter, const struct devic
 		if (byte_channel.listen_fd >= 0)
 			ALLOW_EACH(filter, SYS_accept4, SYS_close);
 	}
+	if (summary->has_direct)
+		ALLOW_EACH(filter, SYS_poll, SYS_accept4, SYS_close, SYS_readv, SYS_shutdown);
 	if (summary->has_network) {
 		allow_if(filter, SYS_poll);
 		if (summary->has_tap)

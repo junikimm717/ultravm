@@ -112,6 +112,7 @@ struct restored_connections {
 	int disk_count;
 	char *network;       // as for -n, or null
 	const char *channel; // as for -x, or null
+	const char *direct;  // as for -V, or null
 };
 void snapshot_restore_devices(const struct restored_connections *connections);
 void snapshot_check_cpu(void);

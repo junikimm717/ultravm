@@ -25,7 +25,7 @@ There has been no independent review, and everything was tested on two computers
 
 1. **The virtual machine.** Guest code runs in the processor's virtualization mode and only sees the memory it was given.
    It cannot run virtual machines of its own, which keeps it away from a large and complicated part of KVM.
-2. **Few devices.** The hypervisor, `fastvm`, has a console, disks, and optionally a network card and a channel to `fvm`.
+2. **Few devices.** The hypervisor, `fastvm`, has a console, disks, and optionally a network card, a channel to `fvm`, and [direct connections](#direct-connections).
    Everything the guest writes there is copied once and checked before use.
 3. **A sandbox around the hypervisor.** This is for the case that an attacker finds a bug in `fastvm` and takes it over.
 4. **The client.** `fvm` accepts output and an exit status from the guest, nothing else. The [web terminal](web.md) runs
@@ -79,6 +79,18 @@ Some things to know:
 - `lan` turns off the address rules and allows IPv6; the host's own `127.0.0.1` stays closed unless you add `host-loopback`.
 - The other kinds of network, `tap:`, `unix:` and `fd:`, are **not** filtered.
 
+## Direct connections
+
+`fvm forward` does not use the network. It goes through a device that only connects the host with the agent in the VM:
+
+- Only the host opens connections. If the VM tries to, it is refused.
+- The hypervisor does not interpret what goes over them. It limits their number (64) and what waits in each (64 KiB), and ends a
+  connection that breaks the rules, without touching the others.
+- The device is there in every VM, but nobody can connect to it with `fvm run`, only with `fvm start`.
+- The forwarded port is on `127.0.0.1`, for everybody who is logged in to the computer. What answers there is the VM, so treat
+  it like an untrusted web site. Browsers do not separate `localhost` ports from each other as well as different sites: cookies
+  of one are sent to all.
+
 ## Files
 
 - Changes to the disk are private to the VM and kept in host memory, up to a budget (`-q`, 4096 MiB). Beyond it, the guest
@@ -93,7 +105,8 @@ Some things to know:
 | What | How | Command |
 |---|---|---|
 | Hostile guest | Generated input drives all device registers, queues and memory, and hostile network data comes from the other side, while tools watch for memory errors. In one mode a second processor changes the data at the same time | `make fuzz` |
-| Would that find bugs? | 17 known bugs are planted one at a time, to see whether the fuzzer finds them | [`tests/fuzz/mutants.py`](../tests/fuzz/mutants.py) |
+| Would that find bugs? | 22 known bugs are planted one at a time, to see whether the fuzzer finds them | [`tests/fuzz/mutants.py`](../tests/fuzz/mutants.py) |
+| Rules for direct connections | 12 checks of what must hold although nothing crashes otherwise, such as limits and separation. 13 broken versions must be noticed | `make test-policy` |
 | System call filter | The real filter is evaluated for every 32-bit call number and every device command (ioctl) | `make test-policy` |
 | Network rules | The real check runs for every IPv4 address, and for crafted packets. 7 weakened versions of the rules must be noticed | `make test-policy` |
 | Hypervisor taken over | A special build of `fastvm` tries 16 forbidden things, such as opening a file or starting a program, from two different threads. Each must end the process. With the system call filter off, the other layers have to stop a selection of them | `make test` and [`tests/sandbox/`](../tests/sandbox/) |

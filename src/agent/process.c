@@ -19,17 +19,22 @@ int set_fd(int fd, int operation, long argument)
 }
 
 // nolibc has no signal(). This is how the kernel wants it.
-static void set_broken_pipe_handler(unsigned long handler)
+static void set_signal_handler(int signal, unsigned long handler)
 {
 	struct {
 		unsigned long handler, flags, restorer, mask;
 	} action = {.handler = handler};
-	syscall(__NR_rt_sigaction, SIGPIPE, &action, 0, sizeof(action.mask));
+	syscall(__NR_rt_sigaction, signal, &action, 0, sizeof(action.mask));
 }
 
 void survive_broken_pipes(void)
 {
-	set_broken_pipe_handler(1); // SIG_IGN
+	set_signal_handler(SIGPIPE, 1); // SIG_IGN
+}
+
+void forget_children(void)
+{
+	set_signal_handler(SIGCHLD, 1);
 }
 
 int exit_code(int wait_status)
@@ -81,8 +86,8 @@ static void execute(const struct command *command)
 static void __attribute__((noreturn)) become_command(const struct command *command, int input,
 						     int output, int errors)
 {
-	set_broken_pipe_handler(0); // SIG_DFL
-	setsid();                   // a process group of its own, so that we can kill all of it
+	set_signal_handler(SIGPIPE, 0); // SIG_DFL
+	setsid();                       // a process group of its own, so that we can kill all of it
 	if (command->terminal.theirs >= 0)
 		adopt_terminal(command->terminal.theirs);
 	dup2(input, 0);

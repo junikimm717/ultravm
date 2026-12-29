@@ -10,6 +10,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -87,7 +88,7 @@ DEVICE_MUTANTS = [
     Mutant(
         "channel: control message length unchecked",
         "virtio_console.c",
-        "chain.count > 0 && chain.segments[0].iov_len >= sizeof message",
+        "chain.count > 0 && chain.segments[0].iov_len >= sizeof(message)",
         "chain.count > 0",
     ),
     Mutant(
@@ -115,6 +116,36 @@ DEVICE_MUTANTS = [
         "chain.segments[0].iov_len += 64;\n\t\t\treceived = readv(",
     ),
     Mutant(
+        "direct: header of the guest's packets unchecked",
+        "virtio_vsock.c",
+        "chain.count > 0 && chain.segments[0].iov_len >= HEADER_SIZE",
+        "chain.count > 0",
+    ),
+    Mutant(
+        "direct: room for our header unchecked",
+        "virtio_vsock.c",
+        "chain.count < 1 || chain.segments[0].iov_len < HEADER_SIZE",
+        "chain.count < 1",
+    ),
+    Mutant(
+        "direct: more data than fits is accepted",
+        "virtio_vsock.c",
+        "bool fits = length <= VSOCK_BUFFER_SIZE - waiting_bytes(connection);",
+        "bool fits = true;",
+    ),
+    Mutant(
+        "direct: position in the buffer not wrapped",
+        "virtio_vsock.c",
+        "uint32_t position = connection->received % VSOCK_BUFFER_SIZE;",
+        "uint32_t position = connection->received;",
+    ),
+    Mutant(
+        "direct: number of waiting resets not limited",
+        "virtio_vsock.c",
+        "vsock.reset_count < VSOCK_MAX_RESETS",
+        "vsock.reset_count < 4096",
+    ),
+    Mutant(
         "registers: queue number unchecked",
         "virtio_mmio.c",
         "if (device->selected_queue >= queue_count(device))\n\t\treturn;",
@@ -125,6 +156,87 @@ DEVICE_MUTANTS = [
         "exits.c",
         "index >= (uint64_t)devices.count",
         "(int)index >= devices.count",
+    ),
+]
+
+DIRECT_MUTANTS = [
+    Mutant(
+        "guest gets more than it can take",
+        "virtio_vsock.c",
+        "uint32_t left = guest_credit(connection), room = 0;",
+        "uint32_t left = 1 << 20, room = 0;",
+    ),
+    Mutant(
+        "contradictory credit believed",
+        "virtio_vsock.c",
+        "if (on_the_way >= connection->guest_buffer_size)",
+        "if (on_the_way == connection->guest_buffer_size)",
+    ),
+    Mutant(
+        "more data than fits is accepted",
+        "virtio_vsock.c",
+        "|| !is_there || !fits)",
+        "|| !is_there)",
+    ),
+    Mutant(
+        "announced length believed",
+        "virtio_vsock.c",
+        "|| !is_there || !fits)",
+        "|| !fits)",
+    ),
+    Mutant(
+        "data accepted before the connection is",
+        "virtio_vsock.c",
+        "if (!connection->is_open || connection->guest_is_done",
+        "if (connection->guest_is_done",
+    ),
+    Mutant(
+        "other programs of the guest may take part",
+        "virtio_vsock.c",
+        "header->src_port != VSOCK_AGENT_PORT ||",
+        "",
+    ),
+    Mutant(
+        "unknown packets not answered",
+        "virtio_vsock.c",
+        "if (header->op != VIRTIO_VSOCK_OP_RST)\n\t\t\tqueue_reset",
+        "if (0)\n\t\t\tqueue_reset",
+    ),
+    Mutant(
+        "port numbers used twice",
+        "virtio_vsock.c",
+        "vsock.next_host_port++;",
+        "0x10000 + i;",
+    ),
+    Mutant(
+        "client does not learn that the guest is done",
+        "virtio_vsock.c",
+        "shutdown(connection->fd, SHUT_WR);",
+        "",
+    ),
+    Mutant(
+        "guest does not learn that the client is done",
+        "virtio_vsock.c",
+        "connection->to_tell |= TELL_DONE;",
+        "",
+    ),
+    Mutant(
+        "data for a client that left not counted",
+        "virtio_vsock.c",
+        "connection->received += length;\n\t\tconnection->passed_on += length;",
+        "",
+    ),
+    Mutant(
+        "busy waiting for a client that left",
+        "virtio_vsock.c",
+        "return *events || !connection->client_is_gone;",
+        "return true;",
+    ),
+    Mutant(
+        "clients survive a reset of the driver",
+        "virtio_vsock.c",
+        "\t\t\tclose(vsock.connections[i].fd);",
+        "\t\t\t;",
     ),
 ]
 
@@ -198,6 +310,9 @@ class FuzzerRun:
         elif mutant.name.startswith("channel"):
             corpus = ROOT / "build/corpus-channel"
             environment = ["CHANNEL=1"]
+        elif mutant.name.startswith("direct"):
+            corpus = ROOT / "build/corpus-direct"
+            environment = ["DIRECT=1"]
         own_corpus = directory / "corpus"
         if corpus.exists():
             shutil.copytree(corpus, own_corpus)
@@ -253,21 +368,26 @@ def test_devices(name_part: str, seconds: int, work: Path) -> bool:
     return is_good
 
 
-def egress_test_notices(mutant: Mutant, directory: Path) -> bool:
+def notices(test: str, mutant: Mutant, directory: Path) -> bool:
     directory.mkdir()
     sources = plant(mutant, directory)
-    compile_test("egress", sources, directory)
-    result = subprocess.run([directory / "egress"], capture_output=True, text=True)
-    return result.returncode != 0 or OPEN_ADDRESSES not in result.stdout
+    compile_test(test, sources, directory)
+    try:
+        result = subprocess.run([directory / test], capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        return True
+    is_wrong = test == "egress" and OPEN_ADDRESSES not in result.stdout
+    return result.returncode != 0 or is_wrong
 
 
-def test_egress(name_part: str, work: Path) -> bool:
-    mutants = [mutant for mutant in EGRESS_MUTANTS if name_part in mutant.name]
+def test_checks(test: str, all_mutants: list[Mutant], name_part: str, work: Path) -> bool:
+    """For the tests that are ordinary programs, not fuzzers."""
+    mutants = [mutant for mutant in all_mutants if name_part in mutant.name]
     mutants.append(Mutant("no planted bug"))
     directories = [work / str(index) for index in range(len(mutants))]
     is_good = True
     with ThreadPoolExecutor() as executor:
-        results = executor.map(egress_test_notices, mutants, directories)
+        results = executor.map(partial(notices, test), mutants, directories)
         for mutant, noticed in zip(mutants, results, strict=True):
             is_good &= noticed == bool(mutant.file)
             print(f"{mutant.name:52} {'noticed' if noticed else 'nothing found'}", flush=True)
@@ -276,15 +396,17 @@ def test_egress(name_part: str, work: Path) -> bool:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("test", choices=["devices", "egress"], help="which test to check")
+    parser.add_argument("test", choices=["devices", "vsock", "egress"], help="which test to check")
     parser.add_argument("--only", default="", metavar="TEXT", help="bugs with this in their name")
     parser.add_argument("--seconds", type=int, default=40, help="how long each fuzzer runs")
     arguments = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
         if arguments.test == "devices":
             is_good = test_devices(arguments.only, arguments.seconds, Path(work))
+        elif arguments.test == "vsock":
+            is_good = test_checks("vsock", DIRECT_MUTANTS, arguments.only, Path(work))
         else:
-            is_good = test_egress(arguments.only, Path(work))
+            is_good = test_checks("egress", EGRESS_MUTANTS, arguments.only, Path(work))
     sys.exit(0 if is_good else 1)
 
 

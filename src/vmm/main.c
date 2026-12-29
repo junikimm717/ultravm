@@ -18,6 +18,7 @@
 #include "virtio_blk.h"
 #include "virtio_console.h"
 #include "virtio_net.h"
+#include "virtio_vsock.h"
 #include "vm.h"
 #include "working_set.h"
 
@@ -40,6 +41,8 @@ static void add_other_devices(const struct options *options)
 {
 	if (options->channel)
 		virtio_console_add(options->channel);
+	if (options->direct)
+		virtio_vsock_add(options->direct);
 	if (network_is_wanted(options->network)) {
 		network_add(options->network);
 		trace_mark("net backend", 0);
@@ -65,6 +68,7 @@ static void restore_devices(const struct options *options)
 	    .disk_count = options->disk_count,
 	    .network = options->network,
 	    .channel = options->channel,
+	    .direct = options->direct,
 	};
 	snapshot_restore_devices(&connections);
 }
@@ -97,6 +101,8 @@ static void start_threads(void)
 			threads_add(virtio_net_thread, device, NULL);
 		else if (device->type == VIRTIO_ID_CONSOLE)
 			threads_add(virtio_console_thread, device, NULL);
+		else if (device->type == VIRTIO_ID_VSOCK)
+			threads_add(virtio_vsock_thread, device, NULL);
 	}
 	threads_add(terminal_input_thread, NULL, NULL);
 	if (training.duration_ms)

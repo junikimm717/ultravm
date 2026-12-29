@@ -37,6 +37,7 @@ const char help_overview[] =
 	"  fvm exec [OPTIONS] NAME -- COMMAND...\n"
 	"  fvm push NAME HOST_DIR VM_DIR     copy a directory into the VM\n"
 	"  fvm pull NAME VM_DIR HOST_DIR     copy a directory out of the VM\n"
+	"  fvm forward NAME [PORT...]        reach servers in the VM from this computer\n"
 	"  fvm save NAME IMAGE               make an image from it, to start others like it\n"
 	"  fvm ls                            list these VMs\n"
 	"  fvm stop NAME\n"
@@ -103,6 +104,20 @@ const char help_pull[] =
 	"is in there, and must not be able to overwrite anything of yours.\n"
 	"\n"
 	"  -t SECONDS     give up after this time; the exit status is then 124\n";
+
+const char help_forward[] =
+	"usage: fvm forward NAME [[HOST_PORT:]PORT...]\n"
+	"\n"
+	"Makes ports of a VM that was started with 'fvm start' available on this computer, at\n"
+	"127.0.0.1, until you end it with Ctrl-C or the VM ends. Without ports, lists those that\n"
+	"somebody listens on in the VM.\n"
+	"\n"
+	"  fvm forward job1 8080             127.0.0.1:8080 leads to port 8080 of the VM\n"
+	"  fvm forward job1 9000:80 5432     several at once, and another number here\n"
+	"\n"
+	"This is no network connection. It works for VMs without -n, and the VM cannot use it to\n"
+	"reach anything. Up to 64 connections can be open at once. Everybody who is logged in to\n"
+	"this computer can use the ports.\n";
 
 const char help_save[] =
 	"usage: fvm save [-t SECONDS] NAME IMAGE\n"

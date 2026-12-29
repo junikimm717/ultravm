@@ -8,14 +8,11 @@
 #include "vm.h"
 
 #include <errno.h>
-#include <fcntl.h>
 #include <poll.h>
 #include <stddef.h>
 #include <string.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
-#include <sys/stat.h>
-#include <sys/un.h>
 #include <unistd.h>
 
 #define PORT 1       // port 0 would be the console of the guest, which we do not provide
@@ -301,28 +298,6 @@ void *virtio_console_thread(void *argument)
 	return NULL;
 }
 
-static int listen_on(const char *path)
-{
-	struct sockaddr_un address;
-	int fd = unix_socket(path, &address);
-	mode_t old_mask = umask(077);
-	if (bind(fd, (struct sockaddr *)&address, sizeof(address)) || listen(fd, 8))
-		die_errno("cannot listen on %s", path);
-	umask(old_mask);
-	return fd;
-}
-
-static int inherited_stream_socket(const char *specification, const char *number)
-{
-	int fd = parse_inherited_fd(number);
-	int type;
-	socklen_t length = sizeof(type);
-	if (fd < 0 || getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &length) || type != SOCK_STREAM)
-		die("-x %s: this is not an open stream socket", specification);
-	CHECK(fcntl(fd, F_SETFL, O_RDWR | O_NONBLOCK));
-	return fd;
-}
-
 void virtio_console_connect(struct virtio_device *device, const char *specification)
 {
 	device->fd = -1;
@@ -331,9 +306,9 @@ void virtio_console_connect(struct virtio_device *device, const char *specificat
 	if (!strncmp(specification, "listen:", 7))
 		byte_channel.listen_fd = listen_on(specification + 7);
 	else if (!strncmp(specification, "listenfd:", 9))
-		byte_channel.listen_fd = inherited_stream_socket(specification, specification + 9);
+		byte_channel.listen_fd = inherited_stream_socket('x', specification + 9);
 	else if (!strncmp(specification, "fd:", 3))
-		device->fd = inherited_stream_socket(specification, specification + 3);
+		device->fd = inherited_stream_socket('x', specification + 3);
 	else
 		die("unknown kind of channel '%s' for -x", specification);
 }

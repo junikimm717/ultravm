@@ -28,6 +28,12 @@ the command. Changes do not come back. To get files out, or for several steps, u
 
 Choose a NAME that nobody else uses, such as the project's name with a number.
 
+To let the user see a web page or another server that runs in the VM, tell them this command, or run it in the background:
+
+    fvm forward NAME 8080                      # 127.0.0.1:8080 of the computer leads to port 8080 of the VM
+
+It works without `-n user`. End it when it is not needed any more.
+
 ## Make an image
 
 Do this if you need packages more than once: a VM starts in milliseconds with everything installed. Create a directory with two

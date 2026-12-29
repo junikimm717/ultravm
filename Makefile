@@ -67,13 +67,14 @@ test: all test-programs ## run the tests in real VMs. Needs /dev/kvm and passt
 test-web: all ## test the web server, also with real VMs. Needs Go and /dev/kvm
 	cd web && go test -race -count=1 . -args -real
 
-fuzz: $(TESTS)/devices $(TESTS)/channel ## attack the device code with random input, DURATION=60 s
+fuzz: $(addprefix $(TESTS)/,devices channel vsock) ## attack the device code, DURATION=60 s
 	tests/fuzz/run.sh $(DURATION)
 
-test-policy: $(TESTS)/filter $(TESTS)/egress ## check the system call and network filters in full
-	$(TESTS)/filter
+test-policy: $(TESTS)/filter $(TESTS)/egress ## check the filters in full
+	$(TESTS)/filter 03
 	$(TESTS)/egress
 	tests/fuzz/mutants.py egress
+	tests/fuzz/mutants.py vsock
 
 release: ## build the release in a container, into dist/
 	release/build.sh
@@ -143,13 +144,13 @@ $(TESTS)/filter $(TESTS)/egress: $(TESTS)/%: tests/fuzz/%.c $(VMM_MODULES) $(VMM
 		Makefile | $(TESTS)
 	$(CC) $(CFLAGS) -O3 -I$(VMM) -pthread $< $(VMM_MODULES) -o $@
 
-$(TESTS)/devices $(TESTS)/channel: $(TESTS)/%: tests/fuzz/%.c $(VMM_MODULES) $(VMM_HEADERS) \
-		Makefile | $(TESTS)
+$(addprefix $(TESTS)/,devices channel vsock): $(TESTS)/%: tests/fuzz/%.c $(VMM_MODULES) \
+		$(VMM_HEADERS) Makefile | $(TESTS)
 	clang -g -O1 -fsanitize=$(SANITIZERS) -fno-sanitize-recover=undefined \
 		-fno-sanitize=alignment -Wno-gnu-variable-sized-type-not-at-end \
 		-I$(VMM) -pthread $< $(VMM_MODULES) -o $@
 
-$(TESTS)/channel: SANITIZERS := address,undefined
+$(TESTS)/channel $(TESTS)/vsock: SANITIZERS := address,undefined
 $(TESTS)/devices: SANITIZERS := fuzzer,address,undefined
 
 # Programs that tests and benchmarks run in the guest

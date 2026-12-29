@@ -68,7 +68,8 @@ against processor bugs are on, except one that only matters on Intel Skylake (ca
 
 Limits:
 
-- The devices are a serial console, disks, at most one network card and at most one channel for the agent. There is no PCI,
+- The devices are a serial console, disks, and at most one each of network card, channel for the agent, and device for direct
+  connections (vsock). There is no PCI,
   ACPI, USB or graphics.
 - There is no NFS client, and kernel module signatures are not supported.
 - `poweroff` stops the guest but does not end the `fastvm` process. Use `reboot` instead, which does.

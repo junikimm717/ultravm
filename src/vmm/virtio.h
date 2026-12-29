@@ -6,7 +6,7 @@
 // takes them out, reads or fills the buffers, and hands them back.
 //
 // Who does what: a vCPU that accesses a register comes from exits.c to virtio_read_register() or
-// virtio_write_register(). Disks do their work right there. Network and byte channel have a thread
+// virtio_write_register(). Disks do their work right there. The others have a thread
 // each, which such a write only wakes up. device->lock protects everything about a device, and is
 // held during the work. Only interrupt_status and waking the thread do without it.
 #pragma once
@@ -51,7 +51,7 @@ struct network_card {
 };
 
 struct virtio_device {
-	int type; // VIRTIO_ID_BLOCK, VIRTIO_ID_NET or VIRTIO_ID_CONSOLE
+	int type; // VIRTIO_ID_BLOCK, VIRTIO_ID_NET, VIRTIO_ID_CONSOLE or VIRTIO_ID_VSOCK
 	int irq;
 	uint64_t offered_features, accepted_features;
 	uint32_t status;
@@ -59,7 +59,9 @@ struct virtio_device {
 	atomic_uint interrupt_status;
 	struct virtqueue queues[MAX_QUEUES];
 	pthread_mutex_t lock;
-	int fd;      // the disk image, the network, or the client of the byte channel; -1: none
+	// The disk image, the network, the client of the byte channel, or where clients of the
+	// direct connections arrive. -1: none
+	int fd;
 	int wake_fd; // wakes the thread of the device, if it has one
 	struct block_disk disk;
 	struct network_card network;

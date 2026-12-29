@@ -6,6 +6,7 @@ extern const char help_overview[];
 extern const char help_run[];
 extern const char help_start[];
 extern const char help_exec[];
+extern const char help_forward[];
 extern const char help_push[];
 extern const char help_pull[];
 extern const char help_save[];

@@ -17,6 +17,7 @@ struct options {
 	int disk_count;
 	char *network;
 	const char *channel;
+	const char *direct;
 	int place_fd; // -1: none
 	const char *snapshot_to_save;
 	const char *snapshot_to_restore;

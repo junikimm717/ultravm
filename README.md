@@ -70,6 +70,14 @@ goes to a program or a file, this is left out.
 
 A VM runs one `exec`, `push` or `pull` at a time. Start servers in the background (`sh -c 'server >/dev/null 2>&1 &'`).
 
+**Servers in a VM.** To open a web page or database that runs in a VM that stays, forward its port to your computer:
+
+    fvm forward job1                                          # lists the ports that are in use in the VM
+    fvm forward job1 8080                                     # until Ctrl-C, 127.0.0.1:8080 leads to it
+
+This works at any time, also for servers that only listen on `localhost`, and for VMs without a network. The VM cannot use it to
+reach anything.
+
 **Many VMs at once.** Start as many as you like, for example for a group of AI agents. So that they do not use up your
 computer's memory, set a limit once. It holds for all your VMs together, and further ones wait in line:
 
@@ -78,8 +86,8 @@ computer's memory, set a limit once. It holds for all your VMs together, and fur
 
 [How to choose the numbers](docs/many-vms.md).
 
-**Network.** `-n user` gives access to the internet, but not to your computer or local network. To reach a server in the VM
-from your computer, forward a port: `-n user,fwd=8080:80` makes port 80 of the VM available on `127.0.0.1:8080`.
+**Network.** `-n user` gives access to the internet, but not to your computer or local network. For servers in the
+VM, use `fvm forward`.
 
 **Your own image.** Write a directory with a `recipe` and a `setup.sh` that installs what you need, then run
 `fvm image build NAME DIRECTORY`. See [images](docs/images.md). A recipe can be a single line, `base = debian:12`. To keep the

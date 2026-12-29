@@ -169,7 +169,7 @@ def boot_and_save(image, work):
     with ours:
         network = ["-n", f"fd:{ours.fileno()}"]
         run_vm(
-            [*resources, "-x", "none", *network, *files, "-a", kernel_options],
+            [*resources, "-x", "none", "-V", "none", *network, *files, "-a", kernel_options],
             keep_open=[ours.fileno()],
         )
 

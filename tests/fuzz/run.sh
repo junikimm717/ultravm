@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Attacks the device code with generated input, in three ways at the same time.
+# Attacks the device code with generated input, in four ways at the same time.
 #
 # usage: run.sh [SECONDS]     (default 60)
 #
@@ -12,10 +12,11 @@ root=$PWD
 duration=${1:-60}
 logs=build/fuzz
 
-make -s build/tests/devices build/tests/channel
+make -s build/tests/devices build/tests/channel build/tests/vsock
 
 # Things that the generated input cannot find, because nothing crashes
 build/tests/channel
+build/tests/vsock
 
 # fuzz KIND CORPUS PROCESSES [VARIABLE=VALUE]
 fuzz() {
@@ -35,9 +36,10 @@ count_in() {
 
 rm -rf "$logs"
 problem='SUMMARY|runtime error'
-declare -A processes=([sequential]=8 [channel]=6 [race]=4)
+declare -A processes=([sequential]=6 [channel]=4 [direct]=6 [race]=4)
 fuzz sequential corpus "${processes[sequential]}" &
 fuzz channel corpus-channel "${processes[channel]}" CHANNEL=1 &
+fuzz direct corpus-direct "${processes[direct]}" DIRECT=1 &
 fuzz race corpus-race "${processes[race]}" RACE=1 &
 wait
 
