@@ -145,9 +145,15 @@ asks Linux to keep the snapshot in memory in such huge pages, and `fastvm` maps 
 ones. If a VM writes to one, it falls back to small pages there, which is why [packing](#packing-memory-before-the-snapshot) matters.
 Nothing has to run in the background, and Linux can drop this memory at any time, like that of any other file.
 
-**This depends on the file system** with your images. It works on ext4 with a new Linux: with 7.2, but not with 6.12. On btrfs, Linux refuses. VMs
-then start as fast as before. XFS was not tried. `fvm` keeps images in `~/.local/share/fvm`, or where `FVM_HOME`
-points to.
+**This depends on the file system** with your images. `fvm` keeps them in `~/.local/share/fvm`, or where `FVM_HOME` points to:
+
+| File system | Huge pages | Copy of a 1 GB disk for `--keep` |
+|---|---|---|
+| XFS | Yes, tried with Linux 7.2 | At once |
+| ext4 | Yes with Linux 7.2, not with 6.12 | Has to copy the data |
+| btrfs | No: it keeps files in pieces of 256 KB at most, unless its experimental features are compiled in | At once |
+
+So XFS suits a server for many VMs best. Where it is not possible, VMs start as fast as without huge pages.
 
 Laptop, `dev` image, medians of 9 runs. All ran at the same time in turns, ext4 in a file on the same SSD:
 
