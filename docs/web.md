@@ -6,18 +6,18 @@ only the connection breaks, the VM waits for them, and the page reconnects by it
 
 ## Run it
 
-`fvm-web` is one file that depends on nothing but the programs of `fvm`. The release contains both:
+`fvm-web` is one file that depends on nothing but the programs of `fvm`. In a clone of this repository:
 
-    tar xf fvm-0.1.0-x86_64.tar.zst
-    fvm-0.1.0-x86_64/lib/fvm-web                       # then open http://127.0.0.1:8080
+    make all web && make install
+    fvm-web                                            # then open http://127.0.0.1:8080
 
 The first start prepares the `playground` image. That downloads packages, needs `passt`, and takes a minute or more. To avoid
-it on a server, export the image elsewhere (`fvm image export playground playground.fvmimg`) and put the file into the
-unpacked release: it is then imported instead.
+it on a server, export the image elsewhere (`fvm image export playground playground.fvmimg`) and start
+`fvm-web -image-file playground.fvmimg`: it is then imported instead.
 
-After `install.sh`, the command is just `fvm-web`. You can also copy that one file anywhere, and say where the rest is:
+You can also copy that one file anywhere, and say where the rest is:
 
-    fvm-web -vm-dir ~/Downloads/fvm-0.1.0-x86_64       # or set FVM_DIR
+    fvm-web -vm-dir ~/ultravm                          # or set FVM_DIR
 
 Without `-vm-dir` it looks in its own directory, in an unpacked release next to it, in `~/.local` and in your `PATH`.
 

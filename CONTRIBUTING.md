@@ -73,7 +73,8 @@ The guest is hostile, always. In `src/vmm/`:
 
 - Write for someone who has never seen this project. Use ordinary words. Explain a technical term the first time, or do
   without it. Never use a name we made up without saying what it is.
-- The README answers: what is this, how do I use it, what should I know before trusting it. The rest goes to `docs/`.
+- The README answers: what is this, how do I use it, what should I know before trusting it. The rest goes to `docs/`:
+  the README is no manual, and stays at about 100 lines. Its install steps and examples have to work for someone who only has a clone.
 - Claims come with their limits. Untested is called untested.
 
 ## What to run, and when

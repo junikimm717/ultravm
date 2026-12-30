@@ -23,6 +23,18 @@ There has been no independent review, and nearly everything was tested on two co
 `tests/run.py` also ran on Intel once, in rented machines at AWS with Ubuntu 26.04, except for one that needs more memory than
 those had. The fuzzer and the tests of the filters never ran on Intel.
 
+## What code in a VM can use
+
+| | |
+|---|---|
+| Files | The image and what you copy in. Changes are lost when the VM ends, unless you copy them out or use `--keep`. What you copy out has no size limit |
+| Network | Nothing. With `--allow NAME`: that server. With `-n user`: public IPv4 addresses and name lookups |
+| Memory and CPUs | What the image specifies: 4 GB and 4 CPUs for `dev` |
+| Disk writes | 4 GB (`-q` changes this), kept in your computer's memory, so a `dev` VM can take up to 8 GB of it. With `--keep`: a file on your disk, until that is nearly full or the limit from `-q` is reached |
+| Time | Unlimited, unless you give `-t` |
+
+Processor time and network traffic are not limited, and the number of VMs only if you set [limits](many-vms.md#limits).
+
 ## The layers
 
 1. **The virtual machine.** Guest code runs in the processor's virtualization mode and only sees the memory it was given.

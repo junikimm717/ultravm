@@ -1,0 +1,87 @@
+# Using fvm
+
+For people who have installed `fvm` and want more than the examples in the [README](../README.md). `fvm COMMAND --help` lists every
+option.
+
+## One command
+
+    fvm run -i ./project -w /work -t 60 dev -- make test
+    fvm run -o /tmp/out=./result dev -- sh -c '...'
+
+`-i` copies a directory in and `-o` copies one out at the end, even if the command failed. `-t` is a time limit in seconds. Every run
+starts from the same state, and nothing comes back except what `-o` copies.
+
+Input, output and the exit status pass through as if the command ran locally. Three exit statuses are special, although a command
+can return them too:
+
+| | |
+|---|---|
+| 123 | No place was free within the time given with `-W` (see [limits](many-vms.md#limits)) |
+| 124 | The time limit was reached |
+| 125 | The VM failed |
+
+## A shell
+
+Without a command, `fvm run dev` opens a shell in a new VM and `fvm exec job1` opens one in a VM that is already running. Colours,
+editors, Ctrl-C and resizing the window work. Other programs that need a terminal want `-T`: `fvm run -T dev -- python3`.
+
+At a terminal, `fvm` also prints how long the VM took to start: ⚡ is below 15 ms, 🚀 30, 🐇 100, 🚲 500, 🐢 2000, and 🐌 is slower.
+
+## A VM that stays
+
+    fvm start -n user dev job1
+    fvm push job1 ./project /work                     # copy a directory in
+    fvm exec -w /work -t 120 job1 -- npm install
+    fvm pull job1 /work ./result                      # copy it out; ./result must not exist yet
+    fvm stop job1                                     # throw it away
+
+Files and background processes are kept until `fvm stop`. `fvm ls` lists these VMs. Commands do not wait for each other, so
+several people or agents can work in one VM at the same time. Start servers in the background:
+`sh -c 'server >/dev/null 2>&1 &'`.
+
+### Reach a server in it
+
+    fvm forward job1                                  # list the ports in use in the VM
+    fvm forward job1 8080                             # until Ctrl-C, 127.0.0.1:8080 leads to it
+
+This works at any time, for servers that only listen on `localhost`, and for VMs without a network. The VM cannot use it to reach
+anything.
+
+### Keep its disk
+
+With `--keep`, a VM survives `fvm stop` and a restart of the computer:
+
+    fvm start --keep dev box                          # its disk starts as a copy of the image
+    fvm stop box                                      # programs get 10 s to end; the disk stays
+    fvm start box                                     # go on with everything that is on it
+    fvm rm box                                        # delete it for good
+
+Running programs and files in `/tmp` are lost, but [services that start at boot](images.md#start-services-at-boot) come back.
+Options such as `-n` are not remembered, so give them at each start.
+
+The disk grows when the VM needs more, whatever `size` the image's recipe gives, and shrinks when the VM is stopped. It leaves
+the last tenth of your disk free, or 10 GB of a big one. For untrusted code, set a limit at each start:
+`fvm start -q 20000 box` allows 20000 MiB at most.
+
+## Network
+
+| Option | What the VM can reach |
+|---|---|
+| none | Nothing |
+| `--allow pypi.org` | This server, on ports 80 and 443. Can be repeated |
+| `--allow '*.example.com'` | Everything below `example.com` |
+| `--allow github.com:22` | Another port |
+| `-n user` | All public IPv4 addresses |
+
+None of these gives access to your computer or its local network. With `--allow`, or with a [setup](setups.md), `fvm` lists the
+servers that it blocked at the end, so you can run a program first and then decide what to allow. [Security](security.md#allowed-servers) says what an allowed server can still leak.
+
+## Many VMs
+
+If each VM runs one job, let [`ultravm`](swarms.md) start them. If you or your agents start many yourselves, set a limit once, so that
+they do not use up your memory. Further VMs then wait in line:
+
+    fvm limits vms=24 memory=20000                    # at most 24 VMs, which may use 20000 MiB in all
+    fvm limits                                        # how much of that is taken
+
+[How to choose the numbers](many-vms.md).

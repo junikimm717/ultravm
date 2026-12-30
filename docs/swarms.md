@@ -6,7 +6,7 @@ each job, never more than your computer can take, and collects what comes out. I
     ultravm run --count 100 --results tries -t 60 -i . dev -- ./try.sh {}
 
 This copies the current directory into 100 VMs of the image `dev`, and runs `./try.sh 1` to `./try.sh 100`. The jobs do not
-depend on each other. For VMs that stay and in which you work step by step, use [`fvm start`](../README.md#everyday-use).
+depend on each other. For VMs that stay and in which you work step by step, use [`fvm start`](using.md#a-vm-that-stays).
 
 ## What each job gets
 
