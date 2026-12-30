@@ -337,6 +337,23 @@ def check_memory_that_was_freed_is_not_in(test):
         raise CheckFailed(f"{found} of {40 * 256} pages are still there")
 
 
+@check("a snapshot is merged into huge pages in the host's memory")
+def check_a_snapshot_is_merged_into_huge_pages(test):
+    def huge_pages():
+        with open("/proc/meminfo") as file:
+            return int(re.search(r"ShmemHugePages: *(\d+)", file.read())[1]) >> 10
+
+    # Not all file systems can do that, but the one that is only in memory can
+    with tempfile.NamedTemporaryFile(dir="/dev/shm", prefix="fvm-test-") as snapshot:
+        copy = ["cp", "--sparse=always", test.image_file("snap"), snapshot.name]
+        subprocess.run(copy, check=True)
+        before = huge_pages()
+        succeeded(test.fvm("record", snapshot.name, "true"))
+        if huge_pages() - before < 20:
+            raise CheckFailed(f"{before} MB in huge pages before, {huge_pages()} MB after")
+        expect(test.fvm("run", snapshot.name, "--", "echo", "ok").stdout, "ok")
+
+
 @check("the clock is right")
 def check_the_clock_is_right(test):
     error = int(test.output("date", "+%s")) - time.time()

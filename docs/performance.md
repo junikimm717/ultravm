@@ -138,6 +138,30 @@ second longer. It never happens in running VMs. If a VM runs short of memory, it
 
 For a single VM on the laptop, and for programs such as gcc or npm, there was no difference that stood out from the noise.
 
+### Sharing memory in huge pages
+
+What a VM has not loaded in advance, it still gets page by page. That is slow in pages of 4 KB, and quick in pages of 2 MB. So `fvm`
+asks Linux to keep the snapshot in memory in such huge pages, and `fastvm` maps them into every VM. The VMs share them like the small
+ones. If a VM writes to one, it falls back to small pages there, which is why [packing](#packing-memory-before-the-snapshot) matters.
+Nothing has to run in the background, and Linux can drop this memory at any time, like that of any other file.
+
+**This depends on the file system** with your images. It works on ext4 with a new Linux: with 7.2, but not with 6.12. On btrfs, Linux refuses. VMs
+then start as fast as before. XFS was not tried. `fvm` keeps images in `~/.local/share/fvm`, or where `FVM_HOME`
+points to.
+
+Laptop, `dev` image, medians of 9 runs. All ran at the same time in turns, ext4 in a file on the same SSD:
+
+| | btrfs | ext4, without huge pages | ext4 |
+|---|---|---|---|
+| `true` | 10.4 ms | 10.6 ms | 9.0 ms |
+| `python3 -c 1` | 28.5 ms | 25.2 ms | **18.5 ms** |
+| `python3 -c 'import json, ssl, urllib.request'` | 55.3 ms | 64.6 ms | **41.8 ms** |
+| `node -e 1` | 129 ms | 142 ms | **66 ms** |
+| `g++` with a small file | 256 ms | 298 ms | **188 ms** |
+| `npm --version` | 427 ms | 459 ms | **363 ms** |
+| 24 at a time: `python3 -c 1` | 2.6 ms each | 2.5 ms each | **2.1 ms each** |
+| 24 at a time: `node -e 1` | 10.7 ms each | 10.7 ms each | **7.8 ms each** |
+
 ### When the files are not in memory
 
 The numbers above are for the normal case: Linux keeps files that were used lately in otherwise unused memory. No RAM disk is

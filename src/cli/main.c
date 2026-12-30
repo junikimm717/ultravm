@@ -20,6 +20,7 @@
 #include "kept.h"
 #include "launch_time.h"
 #include "limits.h"
+#include "merge_pages.h"
 #include "options.h"
 #include "places.h"
 #include "save.h"
@@ -386,6 +387,7 @@ static int record_start(struct options *options, const char *snapshot, const cha
 	int status = run_in_guest(channel, &options->command);
 	close(channel);
 	waitpid(vm.pid, NULL, 0); // it writes to the snapshot until then
+	merge_cached_pages(snapshot);
 	return status;
 }
 

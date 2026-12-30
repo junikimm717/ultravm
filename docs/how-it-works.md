@@ -31,7 +31,8 @@ For users who want to know what happens behind `fvm run`, and for contributors l
 
 1. `fvm` checks that the image has a snapshot for this computer. If not, it makes one, which takes a few seconds.
 2. It starts `fastvm`, which maps the saved memory and the disk privately: many VMs share the same data, and a page is
-   copied only when a VM changes it. This is why starting takes milliseconds even if the VM has gigabytes of memory.
+   copied only when a VM changes it. This is why starting takes milliseconds even if the VM has gigabytes of memory. On some
+   file systems, they can share it in [huge pages](performance.md#sharing-memory-in-huge-pages), which is faster.
 3. `fastvm` locks itself into a [sandbox](security.md), restores the state of the processors, and loads the memory that VMs of this
    image are known to need [at once](performance.md#loading-memory-at-once). Then it lets the guest run.
 4. The guest continues exactly where the snapshot was taken. Its kernel first gets new random numbers and the current time.

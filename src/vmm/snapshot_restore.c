@@ -12,6 +12,7 @@
 #include "virtio_blk.h"
 #include "virtio_console.h"
 #include "virtio_vsock.h"
+#include "working_set.h"
 
 #include <fcntl.h>
 #include <pthread.h>
@@ -160,6 +161,10 @@ void snapshot_map_ram(void)
 			 MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE, snapshot.fd,
 			 SNAPSHOT_RAM_OFFSET + offset) == MAP_FAILED)
 			die_errno("cannot map the snapshot");
+		// If the file system can do it, VMs then share huge pages. But a training run has
+		// to see which small ones are used.
+		if (!training.duration_ms)
+			madvise(guest_memory.base + offset, end_offset - offset, MADV_HUGEPAGE);
 		first = end;
 	}
 	trace_mark("RAM mapped", 0);
