@@ -404,12 +404,13 @@ def notices(test: str, mutant: Mutant, directory: Path) -> bool:
     directory.mkdir()
     sources = plant(mutant, directory)
     compile_test(test, sources, directory)
+    if test == "egress":  # takes minutes on slow computers, which says nothing about a bug
+        result = subprocess.run([directory / test], capture_output=True, text=True, timeout=1200)
+        return result.returncode != 0 or OPEN_ADDRESSES not in result.stdout
     try:
-        result = subprocess.run([directory / test], capture_output=True, text=True, timeout=60)
+        return subprocess.run([directory / test], capture_output=True, timeout=60).returncode != 0
     except subprocess.TimeoutExpired:
-        return True
-    is_wrong = test == "egress" and OPEN_ADDRESSES not in result.stdout
-    return result.returncode != 0 or is_wrong
+        return True  # some bugs let it wait forever
 
 
 def test_checks(test: str, all_mutants: list[Mutant], name_part: str, work: Path) -> bool:
