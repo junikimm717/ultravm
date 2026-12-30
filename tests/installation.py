@@ -53,6 +53,9 @@ def check_installing_below_a_prefix(test):
     place.mkdir()
     succeeded(install(test, "--prefix=one", where=place))  # relative to where the user is
     succeeded(install(test, "--prefix", place / "one"))  # again, over the first one
+    before = files_below(place)
+    succeeded(install(test, "--check", "--prefix=one", where=place))
+    expect(files_below(place), before, "files after --check")
     runs_a_vm(place / "one/bin/fvm")
     (place / "one").rename(place / "two")
     runs_a_vm(place / "two/bin/fvm")

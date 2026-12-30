@@ -52,6 +52,7 @@ from image_disk import (  # noqa: E402
     recipe_without_base,
     run_setup,
     unpack_base,
+    with_new_id,
 )
 from image_download import fetch_layers, pin, write_initramfs  # noqa: E402
 from image_keep import forget, keep, prepare  # noqa: E402
@@ -79,7 +80,7 @@ def build(options):
             run_setup(work / "disk", recipe, work / "recipe.tar")
         # With the checksum, so that it says what the image was really built from
         text = re.sub(r"(?m)^\s*base\s*=.*$", f"base = {base}", recipe_file.read_text())
-        (work / "recipe").write_text(text)
+        (work / "recipe").write_text(with_new_id(text))
         image.replace(work / "disk", work / "recipe")
     make_snapshot(image)
     if base != recipe["base"] and "@" not in recipe["base"]:
@@ -113,7 +114,7 @@ def receive(options):
         say(f"copying the disk of the VM to the image {image.name}")
         receive_disk(sys.stdin.buffer, work / "disk", original_disk.stat().st_size)
         origin = f"# Saved from a VM that was started from {options.original.stem}"
-        (work / "recipe").write_text(recipe_without_base(recipe, origin))
+        (work / "recipe").write_text(with_new_id(recipe_without_base(recipe, origin)))
         image.replace(work / "disk", work / "recipe")
     make_snapshot(image)
 
@@ -156,6 +157,16 @@ def import_image(options):
 def snap(options):
     image = Image(options.name)
     make_snapshot(image, even_if_current=not options.if_needed)
+
+
+def print_id(options):
+    image = Image(options.name)
+    with image.locked(), work_directory() as work:
+        image.must_exist()
+        if "id" not in read_recipe(image.recipe):  # from an older version of fvm
+            (work / "recipe").write_text(with_new_id(image.recipe.read_text()))
+            os.replace(work / "recipe", image.recipe)
+        print(read_recipe(image.recipe)["id"])
 
 
 def list_images(_options):
@@ -304,6 +315,15 @@ def parse_arguments():
         "Delete downloaded base images",
         "They are only needed to build an image from the same base again. Images stay.",
     )
+    command = add_command(
+        commands,
+        "id",
+        print_id,
+        "Print the ID of an image",
+        "If it is the same on two computers, they have the same image. Building an image or saving "
+        "a VM makes a new ID, exporting and importing keeps it.",
+    )
+    command.add_argument("name", metavar="NAME", help="the image")
     command = add_command(commands, "rm", remove, "Delete an image")
     command.add_argument("name", metavar="NAME", help="the image to delete")
     return parser.parse_args()

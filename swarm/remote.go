@@ -30,6 +30,7 @@ import (
 const (
 	thisMachine      = "local"
 	sshVariable      = "ULTRAVM_SSH" // another program than ssh. Gets the machine and the command
+	sshFailed        = 255           // its exit status if there is no connection
 	idFile           = "id"
 	startTimeLimit   = 10 * time.Second
 	abandonedAfter   = 10 * time.Minute // a worker ends if nobody needs its results any more
@@ -268,11 +269,15 @@ func connectCommandFor(machine, id string) (*exec.Cmd, error) {
 	}
 	// ssh does not read the settings of a login, and ~/.local/bin is often only added there
 	remote := `PATH="$HOME/.local/bin:$PATH" exec ultravm connect ` + id
+	return commandOn(context.Background(), machine, remote), nil
+}
+
+func commandOn(ctx context.Context, machine, remote string) *exec.Cmd {
 	if program := os.Getenv(sshVariable); program != "" {
-		return exec.Command(program, machine, remote), nil
+		return exec.CommandContext(ctx, program, machine, remote)
 	}
-	return exec.Command("ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-		"-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2", "--", machine, remote), nil
+	return exec.CommandContext(ctx, "ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+		"-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2", "--", machine, remote)
 }
 
 // lastWords keeps the end of what a program says.
@@ -318,13 +323,20 @@ func dialMachine(machine, id string, complaints *lastWords) (net.Conn, error) {
 	return &pipeConnection{ReadCloser: output, WriteCloser: input, command: command}, nil
 }
 
-func (s *swarm) checkMachines() error {
+func checkNames(machines []string) error {
 	seen := map[string]bool{}
-	for _, name := range s.Machines {
+	for _, name := range machines {
 		if name == "" || strings.HasPrefix(name, "-") || seen[name] {
-			return fmt.Errorf("--on needs different names of machines, not %q", s.Machines)
+			return fmt.Errorf("the machines need different names, not %q", machines)
 		}
 		seen[name] = true
+	}
+	return nil
+}
+
+func (s *swarm) checkMachines() error {
+	if err := checkNames(s.Machines); err != nil {
+		return err
 	}
 	if len(s.Machines) > 0 && (s.Lease < 1 || s.Tries < 1) {
 		return errors.New("--lease and --tries have to be at least 1")

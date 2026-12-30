@@ -75,13 +75,19 @@ Measured on a laptop with 24 processor threads (Ryzen AI 9 HX 370) and the `play
 
 ## On several machines
 
+    ultravm setup alice@one,two,three dev                     # once, and after changes
     ultravm run --on alice@one,two,three --count 1000 --results tries -i . dev -- ./try.sh {}
 
-The jobs then run on these machines instead of yours. `local` stands for your own. Each machine needs:
+The jobs then run on these machines instead of yours. `local` stands for your own. You need `ssh` access to each without a password: `ssh two true`
+has to work without a question.
 
-- `ssh` access without a password, as with `ssh two true`
-- `ultravm` and `fvm`, installed in the same version, and access to `/dev/kvm`
-- the image, under the same name. [Export it](images.md#share-it) once, and import it on each
+`ultravm setup` copies your installed `fvm` to `~/.local` on each machine, without root, and the image `dev`. Then it starts a VM
+there. If something is missing that needs root, such as access to `/dev/kvm`, it says what to do. Run it again after that, or when you have
+updated `fvm` or the image: it only copies what differs. Good to know:
+
+- If a machine has another image with that name, it stays, unless you add `--replace`
+- An older `fvm` in `~/.local` is replaced. While a swarm runs on a machine, nothing is changed there
+- If you have built `fvm` yourself, it needs a Linux on the other machines that is as new as yours. That from a release runs on older ones, too
 
 The directory from `-i` is sent along, and results come back as soon as a job ends. Machines that are faster get more jobs. `-j` counts
 for each machine. The machines need no open ports besides that of `ssh`, and no contact with each other. The computer that you start

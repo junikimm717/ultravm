@@ -115,7 +115,7 @@ $(BUILD)/fvm: $(CLI_SOURCES) $(wildcard src/cli/*.h) $(BUILD)/id Makefile
 $(BUILD)/fvm-web: $(WEB_SOURCES) Makefile | $(BUILD)
 	cd web && $(GO_BUILD) -mod=vendor -o $(abspath $@) .
 
-$(BUILD)/ultravm: $(wildcard swarm/*.go) swarm/go.mod Makefile | $(BUILD)
+$(BUILD)/ultravm: $(wildcard swarm/*.go) swarm/setup.sh swarm/go.mod Makefile | $(BUILD)
 	cd swarm && $(GO_BUILD) -o $(abspath $@) .
 
 $(IMAGE_TOOL): $(BUILD)/%: src/cli/% | $(BUILD)

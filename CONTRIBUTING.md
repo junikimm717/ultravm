@@ -10,7 +10,7 @@ The rules that keep this repository readable. `make lint` enforces the ones a ma
 | `src/cli/` | `fvm`, the command people use, and `fvm-image`, which it calls to manage images |
 | `src/agent/` | the program inside the VM that runs commands for `fvm` |
 | `web/` | `fvm-web`, the server and page that give visitors a terminal in a VM. `web/vendor/` and `web/static/xterm/` are the code of others: never edit them |
-| `swarm/` | `ultravm`, which runs many jobs at once, each in a VM. It only uses the command `fvm` |
+| `swarm/` | `ultravm`, which runs many jobs at once, each in a VM. It only uses the command `fvm`, and `release/install.sh` to set up other machines |
 | `kernel/` | the Linux configuration, and our patches to Linux |
 | `images/NAME/` | recipes for VM images |
 | `tests/` | everything that answers "does it work?" |

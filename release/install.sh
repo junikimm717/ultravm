@@ -15,6 +15,7 @@ Installs fvm. Only needs root for directories that you may not write to.
   --libdir=DIR    for everything else, in a subdirectory fvm (default: PREFIX/lib)
   --uninstall     remove what an installation with the same directories has put there.
                   Images and settings stay
+  --check         only say what is missing on this system for the fvm in these directories
   --help
 
 For packages: if the environment variable DESTDIR is set, everything is put below that directory
@@ -48,6 +49,11 @@ parse_options() {
                 ;;
             --uninstall)
                 action=uninstall
+                shift
+                continue
+                ;;
+            --check)
+                action=check
                 shift
                 continue
                 ;;
@@ -117,7 +123,7 @@ install_files() {
     mkdir -p "$bin" "$(dirname "$target")"
     rm -rf "$target.new" "$target.old"
     cp -R "$source/lib" "$target.new"
-    cp -R "$source"/{LICENSE,README.md,docs,images} "$target.new/"
+    cp -R "$source"/{LICENSE,README.md,docs,images,install.sh} "$target.new/"
     if [ -e "$target" ]; then
         mv "$target" "$target.old"
     fi
@@ -173,6 +179,10 @@ commands=(fvm fvm-web ultravm)
 stage=${DESTDIR:+$(realpath -ms -- "$DESTDIR")}
 bin=$stage$bindir
 target=$stage$libdir/fvm
+if [ "$action" = check ]; then
+    check_system
+    exit
+fi
 umask 022 # an installation by root is for everybody
 check_directories
 

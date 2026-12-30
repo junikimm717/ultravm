@@ -80,6 +80,9 @@ Without a checksum, `import` prints the one it found and goes on. The file works
 part of it: `fvm` makes one on each computer, in a few seconds, and again whenever the processor or the version of `fvm`
 changes. [Why](how-it-works.md#images-and-snapshots).
 
+`fvm image id numbers` prints the same on two computers if they have the same image. Building or saving one makes a new ID. If
+you have `ssh` access to the other computers, [`ultravm setup`](swarms.md#on-several-machines) installs `fvm` and copies the image for you.
+
 ## Manage them
 
     fvm image ls

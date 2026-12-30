@@ -29,6 +29,7 @@ Runs many jobs at once, each in a new VM that is thrown away afterwards, and col
   ultravm show DIR                            how far it is, and what has failed
   ultravm resume DIR                          run what is missing after it was stopped
   ultravm stop DIR                            end it, with all of its VMs
+  ultravm setup MACHINES IMAGE                prepare other machines for run --on
 
 DIR is the directory with the results, from the option --results. For the options of a command:
 ultravm COMMAND --help
@@ -57,6 +58,7 @@ type command struct {
 
 var commands = []command{
 	{"run", runCommand}, {"resume", resumeCommand}, {"show", showCommand}, {"stop", stopCommand},
+	{"setup", setupCommand},
 	// Not in the help: the coordinator calls them on other machines
 	{"connect", connectCommand}, {"worker", workerCommand},
 	{"leash", leashCommand},
@@ -78,7 +80,7 @@ func defineRunFlags(flags *flag.FlagSet, s *swarm, count *int, each *string) {
 	flags.IntVar(&s.AtOnce, "j", 0, "how many `jobs` run at once, on each machine (default: the "+
 		"number of\nits processors). More only helps if they often wait for something")
 	flags.Func("on", "run the jobs on these `machines` instead of this one, such as a,user@b.\n"+
-		"Each needs ultravm, the image, and ssh without a password. local is this one",
+		"See: ultravm setup --help. local is this one",
 		func(machines string) error {
 			s.Machines = append(s.Machines, strings.Split(machines, ",")...)
 			return nil

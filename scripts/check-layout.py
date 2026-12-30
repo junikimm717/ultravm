@@ -32,7 +32,7 @@ tests/*.c tests/*.py tests/*.sh
 tests/fuzz/*.c tests/fuzz/*.h tests/fuzz/*.py tests/fuzz/*.sh
 tests/guests/*.c tests/guests/*.py tests/guests/*.sh
 tests/sandbox/*.c tests/sandbox/*.h tests/sandbox/*.py tests/sandbox/*.sh
-swarm/*.go swarm/go.mod
+swarm/*.go swarm/setup.sh swarm/go.mod
 web/*.go web/go.mod web/go.sum web/static/* web/testdata/*
 """.split()
 

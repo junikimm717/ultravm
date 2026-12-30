@@ -100,7 +100,7 @@ each start: `fvm start -q 20000 box` lets the disk become 20000 MiB at most.
     ultravm run --count 100 --results tries -t 60 -i . dev -- ./try.sh {}
     ultravm show tries                                        # how many succeeded, and what went wrong with the others
 
-If you stop it, no VM stays behind, and `ultravm resume tries` runs the rest. With `--on one,two,three`, the jobs run on other machines, over `ssh`. [More about swarms](docs/swarms.md).
+If you stop it, no VM stays behind, and `ultravm resume tries` runs the rest. `ultravm setup one,two,three dev` prepares other machines over `ssh`, and with `--on one,two,three`, the jobs run there. [More about swarms](docs/swarms.md).
 
 **Many VMs at once.** Start as many as you like, for example for a group of AI agents. So that they do not use up your
 computer's memory, set a limit once. It holds for all your VMs together, and further ones wait in line:

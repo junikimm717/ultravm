@@ -6,7 +6,7 @@ import signal
 import subprocess
 import time
 
-from harness import CheckFailed, check, expect, succeeded
+from harness import IMAGE, CheckFailed, check, expect, succeeded
 
 CONNECT = "python3 -c 'import socket; socket.create_connection((\"1.1.1.1\", 443), 3)'"
 RC_LOCAL = f"""#!/bin/sh
@@ -51,6 +51,8 @@ def check_save(test):
         script = "cat > /etc/rc.local; chmod +x /etc/rc.local"
         succeeded(execute("sh", "-c", script, stdin=RC_LOCAL.encode()))
         succeeded(test.fvm("save", "builder", saved(test)))
+        ids = [succeeded(test.fvm("image", "id", name)).stdout for name in (IMAGE, saved(test))]
+        expect(ids[0] != ids[1], True, "the saved image has an ID of its own")
         succeeded(execute("sh", "-c", "echo later > /root/kept; sync"))
         expect(run_saved(test, "cat", "/root/kept"), "kept")
         expect(run_saved(test, "python3", "-c", FETCH), "served", "what a service answers")

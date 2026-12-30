@@ -6,6 +6,7 @@ import ctypes
 import fcntl
 import os
 import re
+import secrets
 import signal
 import socket
 import subprocess
@@ -151,8 +152,14 @@ def read_recipe(path):
 
 def recipe_without_base(path, origin):
     """For a disk that this recipe does not lead to: only how much memory and how many CPUs."""
-    text = re.sub(r"(?m)^\s*base\s*=.*\n?", "", path.read_text())
+    text = re.sub(r"(?m)^\s*(base|id)\s*=.*\n?", "", path.read_text())
     return f"{origin}\n{text}"
+
+
+def with_new_id(recipe):
+    """Images with the same ID have the same content, because exporting and importing keeps it."""
+    text = re.sub(r"(?m)^\s*id\s*=.*\n?", "", recipe).rstrip("\n")
+    return f"{text}\nid = {secrets.token_hex(16)}\n"
 
 
 # ---- Making snapshots
