@@ -72,7 +72,7 @@ STEPS = {
     "edit": "echo '// edited' >> part1.cc && g++ -O2 -c part1.cc",
     "test": "python3 test.py",
     "lint": "node lint.js",
-    "commit": "git add . && git commit -qm change",
+    "commit": "git add . && git commit -qm change --allow-empty",
 }
 
 
