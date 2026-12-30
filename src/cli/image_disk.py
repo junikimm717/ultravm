@@ -15,7 +15,9 @@ from image_common import PROGRAMS, die, persist, run, say, work_directory
 from image_download import write_small_initramfs
 from image_store import read_recipe
 
-KERNEL_OPTIONS = "console=ttyS0 quiet reboot=t panic=-1"
+# The last one is how long the VM waits before it gives free memory back to the host. Getting a huge
+# page again takes 0.1 ms, which is less than what holding one for this long is worth.
+KERNEL_OPTIONS = "console=ttyS0 quiet reboot=t panic=-1 page_reporting.page_reporting_delay_ms=100"
 DISK_KERNEL_OPTIONS = KERNEL_OPTIONS + " root=/dev/vda rw init=/fastvm/init"
 # What passt tells a VM by DHCP. The addresses are those in src/vmm/egress_filter.h.
 NETWORK_KERNEL_OPTION = "ip=10.0.2.15::10.0.2.2:255.255.255.0::eth0:off:169.254.1.1"

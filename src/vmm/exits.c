@@ -3,6 +3,7 @@
 #include "exits.h"
 #include "cmos.h"
 #include "disk_growth.h"
+#include "guest_memory.h"
 #include "sandbox_test.h"
 #include "snapshot.h"
 #include "trace.h"
@@ -26,6 +27,8 @@
 #define SNAPSHOT_CONTROL_PORT 0x5e8 // read: is saving possible? write: save now
 #define SNAPSHOT_RESUME_PORT 0x5ec  // read: what a clone needs to become itself
 #define SNAPSHOT_MAGIC_VALUE 0x4d565346
+#define FREE_MEMORY_PORT 0x5f0     // read: 1. write: huge pages that the guest does not use
+#define FREE_MEMORY_COUNT_SHIFT 20 // their number is above the number of the first one
 
 static bool is_uart_port(uint16_t port)
 {
@@ -36,6 +39,13 @@ static bool is_uart_port(uint16_t port)
 static bool can_save_snapshot(void)
 {
 	return snapshot.fd >= 0 && !training.duration_ms;
+}
+
+static void return_free_memory(uint32_t value)
+{
+	uint64_t first = value & ((1u << FREE_MEMORY_COUNT_SHIFT) - 1);
+	uint64_t count = value >> FREE_MEMORY_COUNT_SHIFT;
+	guest_memory_return(first * HUGE_PAGE_SIZE, count * HUGE_PAGE_SIZE);
 }
 
 static void write_port(uint16_t port, const uint8_t *data, uint8_t size)
@@ -69,6 +79,10 @@ static void write_port(uint16_t port, const uint8_t *data, uint8_t size)
 		if (size == sizeof(value))
 			disk_grow(value);
 		break;
+	case FREE_MEMORY_PORT:
+		if (size == sizeof(value))
+			return_free_memory(value);
+		break;
 	}
 }
 
@@ -90,6 +104,8 @@ static void read_port(uint16_t port, uint8_t *data, uint8_t size)
 	} else if (port == SNAPSHOT_RESUME_PORT && size == sizeof(uint32_t)) {
 		uint32_t value = snapshot_next_resume_word();
 		memcpy(data, &value, sizeof(value));
+	} else if (port == FREE_MEMORY_PORT && size == sizeof(uint32_t)) {
+		memcpy(data, &(uint32_t){1}, sizeof(uint32_t));
 	}
 }
 

@@ -148,6 +148,16 @@ static void allow_device_calls(struct syscall_filter *filter, const struct devic
 	}
 }
 
+// Giving memory back to the host is the only use of madvise()
+static void allow_returning_memory(struct syscall_filter *filter)
+{
+	add_instruction(filter, BPF_JMP | BPF_JEQ | BPF_K, SYS_madvise, 0, 4);
+	LOAD_FIELD(filter, args[2]);
+	add_instruction(filter, BPF_JMP | BPF_JEQ | BPF_K, MADV_DONTNEED, 0, 1);
+	add_allow(filter);
+	add_kill(filter);
+}
+
 // What malloc() and stdio need
 static void allow_c_library_calls(struct syscall_filter *filter)
 {
@@ -181,6 +191,7 @@ void build_syscall_filter(struct syscall_filter *filter)
 		allow_if(filter, SYS_pread64);
 	if (profiler.interval_us || may_save_snapshot)
 		ALLOW_EACH(filter, SYS_tgkill, SYS_getpid, SYS_rt_sigprocmask, SYS_rt_sigreturn);
+	allow_returning_memory(filter);
 	if (verbose || profiler.interval_us)
 		allow_c_library_calls(filter);
 	add_kill(filter);

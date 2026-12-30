@@ -39,6 +39,10 @@ void *guest_pointer(uint64_t address, uint64_t length);
 // The guest-physical address of the byte at `offset` in RAM.
 uint64_t guest_address(uint64_t offset);
 
+// Give RAM that the guest does not use back to the host. It then has the content of the snapshot,
+// or zeros. The range comes from the guest.
+void guest_memory_return(uint64_t address, uint64_t length);
+
 // Map guest RAM in the VM's page tables in bulk, instead of one exit per page. Only one thread at a
 // time can do this with the same vCPU. Only an optimisation: returns false if it is not possible.
 bool guest_memory_map(int vcpu, uint64_t address, uint64_t length);

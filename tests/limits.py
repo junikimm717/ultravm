@@ -139,6 +139,36 @@ def check_waiting_does_not_count_for_the_time_limit(test):
         finish(first)
 
 
+# Writes to 300 MB, and looks whether it all arrives and nothing old is in there
+USE_MEMORY = """
+memory = bytearray(300 << 20)
+pages = range(0, len(memory), 4096)
+assert not any(memory[page] for page in pages)
+for page in pages:
+    memory[page] = page // 4096 % 251 + 1
+assert all(memory[page] == page // 4096 % 251 + 1 for page in pages)
+"""
+
+
+@check("a VM gives memory back that it does not use any more")
+def check_a_vm_gives_memory_back(test):
+    def megabytes(key):
+        lines = (line.split() for line in open(f"/proc/{vm}/status"))
+        return next(int(line[1]) >> 10 for line in lines if line[0] == key)
+
+    with test.started("gives-back") as execute:
+        vm = pid_of(test, "gives-back")
+        before = megabytes("RssAnon:")
+        for _ in range(2):  # the second time, it gets memory that it had given back
+            succeeded(execute("python3", "-c", USE_MEMORY))
+            deadline = time.monotonic() + 10
+            while megabytes("RssAnon:") > before + 60 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            left = megabytes("RssAnon:") - before
+            expect(left <= 60, True, f"whether little is left of 300 MB: {left}")
+        expect(megabytes("VmHWM:") > before + 250, True, "whether it had used them")
+
+
 @check("limits that make no sense are refused")
 def check_limits_that_make_no_sense_are_refused(test):
     for wrong in ("vms=0", "vms=-1", "vms=2x", "memory=4G", "cpus=3", "vms"):

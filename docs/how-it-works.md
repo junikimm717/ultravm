@@ -10,7 +10,7 @@ For users who want to know what happens behind `fvm run`, and for contributors l
 | `fvm-image` | Builds, imports, exports and saves images. `fvm image` and `fvm save` call it | [`src/cli/`](../src/cli/) |
 | `fastvm` | The hypervisor: the program that is one virtual machine. It provides the memory, disks and network card; KVM, a part of the host's Linux, runs the processor | [`src/vmm/`](../src/vmm/) |
 | `fvm-agent` | A small program inside the VM that runs the commands `fvm` sends, and connects to the VM's ports for it | [`src/agent/`](../src/agent/) |
-| `vmlinux` | The Linux kernel inside the VM: version 7.3.11 with 11 patches and a reduced configuration | [`kernel/`](../kernel/) |
+| `vmlinux` | The Linux kernel inside the VM: version 7.3.11 with 12 patches and a reduced configuration | [`kernel/`](../kernel/) |
 | `fvm-web` | Optional: a server for [terminals in the browser](web.md). It uses `fvm` like you do | [`web/`](../web/) |
 | `ultravm` | Optional: runs [swarms of jobs](swarms.md), each with an `fvm run` of its own | [`swarm/`](../swarm/) |
 | `passt` | A separate project. Connects a VM to the internet without needing root | |
@@ -38,6 +38,8 @@ For users who want to know what happens behind `fvm run`, and for contributors l
 4. The guest continues exactly where the snapshot was taken. Its kernel first gets new random numbers and the current time.
 5. The agent receives the command through a byte channel, which is not the network. It runs it and sends back the output.
 6. When the command is done, `fvm` ends the VM. Everything it wrote is gone.
+
+A VM that goes on running [gives memory back](many-vms.md#ai-agents-that-work-in-vms) as soon as it is free.
 
 `fvm start` does the same but leaves the VM running. Such a VM needs more than one line, because several commands can run in it at
 once. So VMs have a second device, a virtio-vsock, which provides up to 64 direct connections to the agent. This is no network

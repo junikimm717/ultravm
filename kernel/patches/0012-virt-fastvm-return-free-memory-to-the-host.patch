@@ -1,0 +1,99 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fvm developers <fvm@localhost>
+Date: Wed, 30 Dec 2026 16:00:00 -0500
+Subject: [PATCH] virt: fastvm: return free memory to the host
+
+The host provides memory when a VM uses it for the first time, but does not
+learn when it is free again. After a big build, a VM that does nothing keeps a
+gigabyte that others could use.
+
+Connect the fastvm hypervisor to free page reporting. One write to an I/O port
+tells it about a range of free huge pages. Nothing is read from the memory of
+the guest for this, so that there is nothing to be manipulated.
+---
+ drivers/virt/fastvm_free_memory.c
+ drivers/virt/Kconfig
+ drivers/virt/Makefile
+ 3 files changed, 53 insertions(+)
+
+diff --git a/drivers/virt/fastvm_free_memory.c b/drivers/virt/fastvm_free_memory.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/virt/fastvm_free_memory.c
+@@ -0,0 +1,44 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Gives memory that nobody uses back to the host, under the fastvm hypervisor.
++ *
++ * The host only sees that a page was used once, not that it is free again. Free
++ * page reporting finds free blocks, and does not tell about a block twice unless
++ * it was used in between. The host may take the memory at once. It provides new
++ * memory when the block is used again, with any content.
++ */
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/page_reporting.h>
++#include <linux/pageblock-flags.h>
++#include <linux/scatterlist.h>
++#include <linux/sizes.h>
++
++#define FASTVM_PORT_FREE	0x5f0	/* read: 1 if possible, write: a range */
++#define BLOCK_SHIFT		21
++#define COUNT_SHIFT		20	/* above the number of the first block */
++
++static int fastvm_report(struct page_reporting_dev_info *device,
++			 struct scatterlist *ranges, unsigned int count)
++{
++	struct scatterlist *range;
++	unsigned int i;
++
++	for_each_sg(ranges, range, count, i)
++		outl(sg_phys(range) >> BLOCK_SHIFT |
++		     range->length >> BLOCK_SHIFT << COUNT_SHIFT, FASTVM_PORT_FREE);
++	return 0;
++}
++
++static struct page_reporting_dev_info fastvm_reporting = {
++	.report = fastvm_report,
++};
++
++static int __init fastvm_free_memory_init(void)
++{
++	BUILD_BUG_ON(PAGE_SIZE << pageblock_order != SZ_2M);
++	if (inl(FASTVM_PORT_FREE) != 1)
++		return 0;
++	return page_reporting_register(&fastvm_reporting);
++}
++late_initcall(fastvm_free_memory_init);
+diff --git a/drivers/virt/Kconfig b/drivers/virt/Kconfig
+--- a/drivers/virt/Kconfig
++++ b/drivers/virt/Kconfig
+@@ -37,6 +37,14 @@
+ 	  When an ext4 file system on the first disk is full, ask the hypervisor
+ 	  for a larger disk, and grow the file system, before giving up.
+ 
++config FASTVM_FREE_MEMORY
++	bool "Return free memory to the fastvm hypervisor"
++	depends on X86_64
++	select PAGE_REPORTING
++	help
++	  Tells the host which memory is free, so that others can use it while
++	  this VM does not need it.
++
+ config FSL_HV_MANAGER
+ 	tristate "Freescale hypervisor management driver"
+ 	depends on FSL_SOC
+diff --git a/drivers/virt/Makefile b/drivers/virt/Makefile
+--- a/drivers/virt/Makefile
++++ b/drivers/virt/Makefile
+@@ -6,6 +6,7 @@
+ obj-$(CONFIG_FSL_HV_MANAGER)	+= fsl_hypervisor.o
+ obj-$(CONFIG_VMGENID)		+= vmgenid.o
+ obj-$(CONFIG_FASTVM_SNAPSHOT)	+= fastvm_snapshot.o
++obj-$(CONFIG_FASTVM_FREE_MEMORY)	+= fastvm_free_memory.o
+ obj-$(CONFIG_FASTVM_DISK)	+= fastvm_disk.o
+ obj-y				+= vboxguest/
+ 
+-- 
+2.56.0
+

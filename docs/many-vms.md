@@ -21,6 +21,29 @@ So starting is not the problem. Two other things are:
 - **Processors.** More busy VMs than processor threads do not get more done. 300 such jobs took 6.5 s when all ran at once,
   and 4.0 s when only 24 did.
 
+## AI agents that work in VMs
+
+An agent waits most of the time, for its model. Its VM should cost little then. So a VM gives memory back to the computer 0.1 seconds after
+it has become free. Getting it again takes about 0.1 ms for 2 MB, so commands do not become slower in a way that we could measure.
+
+`bench/agents.py` pretends to be a number of agents: each goes through 12 steps of a programming task, such as compiling, testing and
+committing, and waits 2 to 8 seconds before each. On a part of the laptop with 8 processor threads and 8 GB of memory:
+
+| Agents | Finished | Memory, usually | Memory, at most | Steps take |
+|---|---|---|---|---|
+| 1 | 1 | 0.26 GB | 1.0 GB | 1.0 times as long |
+| 8 | 8 | 2.3 GB | 3.3 GB | 1.3 times |
+| 14 | 14 | 4.3 GB | 5.9 GB | 2.0 times |
+| 20 | 8 | 2.7 GB | 8.1 GB | 2.2 times |
+| 1, if the VM keeps its memory | 1 | 1.0 GB | 1.0 GB | 1.0 times |
+| 8, if the VMs keep it | 4 | 5.0 GB | 8.1 GB | 1.4 times |
+
+If the memory is not enough, Linux ends VMs, and their agents could not go on. That happens when many of them compile or test at the same
+moment. The real tasks of your agents will need more or less than this one, so try it out.
+
+Not given back are: free memory that lies between used memory in pieces of less than 2 MB, files that the VM keeps in memory to read
+them again, and what it has written to its disk, also after it was deleted there.
+
 ## Limits
 
     fvm limits vms=24 memory=20000

@@ -92,6 +92,9 @@ run_for_at_most() {
 
 become_agent() {
     : >/var/log/fvm-boot.log
+    # Each CPU keeps freed memory to itself, to have it at hand. Without a limit, this can be an
+    # eighth of all memory in total, which the host would not get back.
+    echo 256 >/proc/sys/vm/percpu_pagelist_high_fraction
     start_services
     # Files that this reads and programs that it leaves running are part of the snapshot.
     if [ -e /fastvm/warm ]; then

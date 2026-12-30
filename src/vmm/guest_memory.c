@@ -84,3 +84,10 @@ bool guest_memory_map(int vcpu, uint64_t address, uint64_t length)
 	return false;
 #endif
 }
+
+void guest_memory_return(uint64_t address, uint64_t length)
+{
+	void *memory = guest_pointer(address, length);
+	if (memory && length)
+		madvise(memory, length, MADV_DONTNEED);
+}

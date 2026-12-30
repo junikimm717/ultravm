@@ -47,6 +47,7 @@ CONFIG_VIRT_DRIVERS=y
 CONFIG_VMGENID=y
 CONFIG_FASTVM_SNAPSHOT=y
 CONFIG_FASTVM_DISK=y
+CONFIG_FASTVM_FREE_MEMORY=y
 
 ### Boot time that does not depend on the amount of RAM (see the struct page patch)
 

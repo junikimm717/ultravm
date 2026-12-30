@@ -99,6 +99,9 @@ What they can still learn about each other:
 Faulty memory that changes when its neighbours are used a lot (Rowhammer) could break these rules, as it could those between any
 programs.
 
+A VM also tells the host which of its memory is free, and `fastvm` returns that to the host. It checks that this is the VM's own memory. A hostile
+VM can only throw away what is in its own memory with that.
+
 ## Network
 
 Without `-n`, the VM is not connected to anything. With `-n user` it can reach public IPv4 addresses, and look up names. The
