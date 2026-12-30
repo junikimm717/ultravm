@@ -17,7 +17,8 @@ depend on each other. For VMs that stay and in which you work step by step, use 
 | `-i DIR` | A copy of this directory, in `/work` or where `-w` says. With `-i ideas/{}`, each job gets another one |
 | `-o VM_DIR` | Is copied out of the VM at the end, also after a failure |
 | `-t SECONDS` | The time limit for each job, 600 if you say nothing |
-| `-n user` | Internet access. Without this there is none |
+| `--allow NAME` | Access to this server on the internet, as for `fvm run`; can be repeated |
+| `-n user` | Access to all of the internet. Without one of the two there is none |
 | `-e NAME=VALUE`, `-q MIB` | As for `fvm run` |
 
 `{}` in the command and in `-i` stands for the input. Inside of a script, use `$ULTRAVM_INPUT` and `$ULTRAVM_JOB` (the number)

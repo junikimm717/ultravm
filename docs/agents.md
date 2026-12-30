@@ -11,7 +11,9 @@ change the user's computer. This page is all that you need for that.
 - Do not delete images or stop VMs that you did not make. `fvm image ls` and `fvm ls` also show those of others.
 - Always give a time limit (`-t SECONDS`).
 - Do not put passwords or keys into images, nor into the directory with the recipe.
-- Allow internet access (`-n user`) only for commands that need it. The code in the VM can send away what it sees.
+- Allow internet access only for commands that need it, and only to the servers they need: `--allow pypi.org`. If `fvm` says that it
+  blocked another one, ask the user before you allow it, unless it obviously belongs to what you were asked to do. The code in the VM
+  can send away what it sees. `-n user` allows all of the internet.
 
 ## Run something
 
@@ -96,7 +98,8 @@ To let others continue from what you have set up, but with fewer permissions:
 | 123 | No place was free within the time of `-W`. Others are using the computer, so try again later |
 | 124 | The time limit was reached |
 | 125 | `fvm` failed. The reason is on stderr |
-| Name lookups fail in the VM, after some seconds | It has no network. Add `-n user` to `fvm run` or `fvm start` |
+| "blocked, because the VM may not connect there" | Add `--allow NAME` to `fvm run` or `fvm start`, with the name from the message |
+| Name lookups fail in the VM, after some seconds | It has no internet access. Add `--allow NAME`, or `-n user` for all of it |
 | A server takes seconds to start in a VM without network | It looks up a name first. Have it listen on `localhost`; for Python: `python3 -m http.server --bind localhost 8080` |
 | "No space left on device" | With `--keep`, the computer has no space left, or the limit from `-q` is reached: delete something. Otherwise raise `size` in the recipe, or allow more disk writes with `-q MIB` |
 | A process is killed without a message | Probably out of memory. Raise `memory` in the recipe, and build again |

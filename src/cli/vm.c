@@ -6,6 +6,7 @@
 //   NAME.pid
 //   NAME.from    the path of the snapshot it was started from
 //   NAME.disk    the path of its disk, if it writes to a file
+//   NAME.blocked what its gatekeeper has blocked, if it has one
 #define _GNU_SOURCE
 #include "vm.h"
 
@@ -18,6 +19,7 @@
 #include <spawn.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -111,7 +113,7 @@ static void write_vm_file(const char *name, const char *extension, const char *t
 
 static void forget_vm(const char *name)
 {
-	static const char *const extensions[] = {"direct", "pid", "from", "disk"};
+	static const char *const extensions[] = {"direct", "pid", "from", "disk", "blocked"};
 	for (size_t i = 0; i < sizeof(extensions) / sizeof(*extensions); i++) {
 		char path[PATH_MAX];
 		vm_file_path(path, sizeof(path), name, extensions[i]);
@@ -227,7 +229,7 @@ static struct vm start_vm(const char *snapshot, const struct vm_options *options
 	if (in_background)
 		posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSID);
 
-	struct vm vm = {.messages = messages[0]};
+	struct vm vm = {.messages = messages[0], .blocked_log = -1};
 	launch_begins();
 	int error = posix_spawn(&vm.pid, program, &files, &attributes, arguments, environ);
 	if (error)
@@ -242,32 +244,6 @@ static struct vm start_vm(const char *snapshot, const struct vm_options *options
 	return vm;
 }
 
-struct vm start_private_vm(const char *snapshot, const struct vm_options *options, int *channel)
-{
-	int place = -1;
-	if (!options->record_ms) // while an image is prepared, others may be waiting for that
-		place = take_place(most_memory(snapshot, options), options->patience);
-	int ends[2];
-	if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends))
-		die("cannot make a socket: %s", strerror(errno));
-	const struct vm_files vm_files = {
-	    .channel = ends[1],
-	    .direct = -1,
-	    .place = place,
-	    .image = image_lock_fd(),
-	};
-	struct vm vm = start_vm(snapshot, options, &vm_files, false);
-	close(ends[1]);
-	*channel = ends[0];
-	return vm;
-}
-
-static void refuse_name_in_use(const char *name)
-{
-	if (connect_to_vm(name) >= 0)
-		die("a VM named %s is already running (to stop it: fvm stop %s)", name, name);
-}
-
 static int listen_for_clients(const char *name)
 {
 	struct sockaddr_un address = socket_address(name);
@@ -278,6 +254,74 @@ static int listen_for_clients(const char *name)
 	if (bind(listener, (struct sockaddr *)&address, sizeof(address)) || listen(listener, 64))
 		die("cannot listen on %s: %s", address.sun_path, strerror(errno));
 	return listener;
+}
+
+// A place where only the gatekeeper finds the VM, because the file is gone at once.
+static int listen_for_gatekeeper(int *socket_file)
+{
+	char name[NAME_MAX_LENGTH];
+	snprintf(name, sizeof(name), "private-%d", getpid());
+	int listener = listen_for_clients(name);
+	struct sockaddr_un address = socket_address(name);
+	*socket_file = open(address.sun_path, O_PATH | O_CLOEXEC);
+	unlink(address.sun_path);
+	if (*socket_file < 0)
+		die("cannot open %s: %s", address.sun_path, strerror(errno));
+	return listener;
+}
+
+// Takes over both files, and leaves the log to the VM.
+static void add_gatekeeper(struct vm *vm, const struct allowlist *allowed, int socket_file, int log)
+{
+	if (socket_file < 0 || log < 0)
+		die("cannot prepare the connections to allowed servers: %s", strerror(errno));
+	fcntl(log, F_SETFL, O_APPEND);
+	vm->blocked_log = log;
+	vm->gatekeeper = start_gatekeeper(allowed, socket_file, log);
+	close(socket_file);
+}
+
+bool wait_for_servers(const struct vm *vm)
+{
+	return vm->blocked_log < 0 || wait_for_gatekeeper(&vm->gatekeeper);
+}
+
+struct vm start_private_vm(const char *snapshot, const struct vm_options *options, int *channel)
+{
+	int place = -1;
+	if (!options->record_ms) // while an image is prepared, others may be waiting for that
+		place = take_place(most_memory(snapshot, options), options->patience);
+	int socket_file = -1;
+	int direct = options->allowed.count ? listen_for_gatekeeper(&socket_file) : -1;
+	int ends[2];
+	if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends))
+		die("cannot make a socket: %s", strerror(errno));
+	const struct vm_files vm_files = {
+	    .channel = ends[1],
+	    .direct = direct,
+	    .place = place,
+	    .image = image_lock_fd(),
+	};
+	struct vm vm = start_vm(snapshot, options, &vm_files, false);
+	close(ends[1]);
+	*channel = ends[0];
+	if (options->allowed.count)
+		add_gatekeeper(&vm, &options->allowed, socket_file,
+			       memfd_create("blocked", MFD_CLOEXEC));
+	return vm;
+}
+
+static void refuse_name_in_use(const char *name)
+{
+	if (connect_to_vm(name) >= 0)
+		die("a VM named %s is already running (to stop it: fvm stop %s)", name, name);
+}
+
+int open_blocked_log(const char *name)
+{
+	char path[PATH_MAX];
+	vm_file_path(path, sizeof(path), name, "blocked");
+	return open(path, O_RDWR | O_CLOEXEC);
 }
 
 struct vm start_named_vm(const char *snapshot, const struct vm_options *options, const char *name)
@@ -308,6 +352,12 @@ struct vm start_named_vm(const char *snapshot, const struct vm_options *options,
 	char pid[16];
 	snprintf(pid, sizeof(pid), "%d", vm.pid);
 	write_vm_file(name, "pid", pid);
+	if (options->allowed.count) {
+		write_vm_file(name, "blocked", "");
+		add_gatekeeper(&vm, &options->allowed,
+			       open(socket_address(name).sun_path, O_PATH | O_CLOEXEC),
+			       open_blocked_log(name));
+	}
 	close(lock);
 	return vm;
 }

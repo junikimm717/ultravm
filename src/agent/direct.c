@@ -8,14 +8,15 @@
 #include <linux/prctl.h>
 
 #include "conversation.h"
+#include "outside.h"
 #include "process.h"
 #include "protocol.h"
+#include "relay.h"
 
 #define AF_INET 2
 #define AF_INET6 10
 #define AF_VSOCK 40
 #define SOCK_STREAM 1
-#define SHUT_WR 1
 #define PORT_COUNT 65536
 #define STATE_LISTENING 0x0a
 #define ANY_ADDRESS 0xffffffffu
@@ -30,32 +31,6 @@ struct vsock_address {
 static unsigned short swap_bytes(unsigned short number)
 {
 	return number << 8 | number >> 8;
-}
-
-static int write_all(int fd, const void *data, unsigned int length)
-{
-	const unsigned char *next = data;
-	while (length) {
-		ssize_t written = write(fd, next, length);
-		if (written <= 0)
-			return 0;
-		next += written;
-		length -= written;
-	}
-	return 1;
-}
-
-static int read_exactly(int fd, void *data, unsigned int length)
-{
-	unsigned char *next = data;
-	while (length) {
-		ssize_t count = read(fd, next, length);
-		if (count <= 0)
-			return 0;
-		next += count;
-		length -= count;
-	}
-	return 1;
 }
 
 // ---- forwarding
@@ -87,31 +62,6 @@ static int connect_to_port(unsigned short port)
 	if (fd < 0)
 		errno = reason;
 	return fd;
-}
-
-// Waits for data and moves it. Returns 0 once nothing will follow, which the other side is told, or
-// if nobody would take it.
-static int pass_on(int from, int to)
-{
-	static unsigned char buffer[65536];
-	struct pollfd waiting[] = {{from, POLLIN, 0}, {to, 0, 0}};
-	poll(waiting, 2, -1);
-	ssize_t length = waiting[1].revents ? 0 : read(from, buffer, sizeof(buffer));
-	if (length > 0 && write_all(to, buffer, length))
-		return 1;
-	syscall(__NR_shutdown, to, SHUT_WR);
-	return 0;
-}
-
-// One process for each direction: then neither has to wait because the other one cannot write.
-static void relay(int host, int server)
-{
-	int pid = fork();
-	int from = pid ? host : server, to = pid ? server : host;
-	while (pid >= 0 && pass_on(from, to))
-		;
-	if (pid > 0)
-		waitpid(pid, 0, 0); // orphans would remain as zombies until the next command
 }
 
 static void forward(int host)
@@ -220,12 +170,17 @@ static void serve_connection(int host)
 		list_ports(host);
 	else if (wanted == DIRECT_COMMANDS)
 		run_commands(host);
+	else if (wanted == DIRECT_NAMES)
+		serve_names(host);
+	else if (wanted == DIRECT_OUTSIDE)
+		serve_outside_connection(host);
 }
 
 void start_direct_service(void)
 {
 	struct vsock_address address = {
 	    .family = AF_VSOCK, .port = DIRECT_PORT, .address = ANY_ADDRESS};
+	prepare_outside(); // its processes all use the same sockets
 	int listener = syscall(__NR_socket, AF_VSOCK, SOCK_STREAM, 0);
 	if (listener < 0 || syscall(__NR_bind, listener, &address, sizeof(address)) ||
 	    syscall(__NR_listen, listener, 64) || fork()) {

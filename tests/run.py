@@ -12,7 +12,6 @@ import random
 import re
 import shutil
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
@@ -26,6 +25,7 @@ import growth  # noqa: E402, F401 - adds its checks
 import installation  # noqa: E402, F401 - adds its checks
 import keep  # noqa: E402, F401 - adds its checks
 import limits  # noqa: E402, F401 - adds its checks
+import network  # noqa: E402, F401 - adds its checks
 import parallel  # noqa: E402, F401 - adds its checks
 import refused  # noqa: E402, F401 - adds its checks
 import save  # noqa: E402, F401 - adds its checks
@@ -51,8 +51,6 @@ from harness import (  # noqa: E402
 )
 
 import images  # noqa: E402, F401 - adds its checks
-
-GATEWAY = "10.0.2.2"  # stands for the host in a VM started with "-n user"
 
 # Commands in a fresh VM
 
@@ -366,82 +364,6 @@ def check_8_gb_of_memory_used_right_after_the(test):
 
 def read(path):
     return pathlib.Path(path).read_text()
-
-
-# Network
-
-
-def connections(test, network, *targets):
-    """Which of the targets a VM can connect to: "open" or "closed" for each."""
-    probe = (GUESTS / "connect.py").read_text()
-    options = ["-n", network] if network else []
-    return test.output("python3", "-c", probe, *targets, options=options).split()
-
-
-def own_address():
-    """This host's address on the network that leads to the internet."""
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-        probe.connect(("1.1.1.1", 53))  # sends nothing
-        return probe.getsockname()[0]
-
-
-@check("there is no network by default")
-def check_there_is_no_network_by_default(test):
-    expect(connections(test, None, "1.1.1.1:443"), ["closed"])
-    expect(connections(test, "user", "1.1.1.1:443"), ["open"], "with -n user")
-
-
-@check("-n user reaches the internet by name")
-def check_n_user_reaches_the_internet_by_name(test):
-    fetch = ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "https://example.com"]
-    expect(test.output(*fetch, options=["-n", "user"]), "200")
-
-
-@check("-n user reaches neither this host nor private networks")
-def check_n_user_reaches_neither_this_host_nor_private(test):
-    with socket.create_server(("0.0.0.0", 0)) as server:
-        port = server.getsockname()[1]
-        host = f"{own_address()}:{port}"
-        others = [f"{GATEWAY}:{port}", "169.254.169.254:80", "192.168.1.1:80"]
-        expect(connections(test, "user", host, *others), ["closed"] * 4)
-        expect(connections(test, "user,lan", host), ["open"], "this host with -n user,lan")
-
-
-@check("the host's loopback is closed unless asked for")
-def check_the_host_loopback_is_closed_unless_asked_for(test):
-    with socket.create_server(("127.0.0.1", 0)) as server:
-        target = f"{GATEWAY}:{server.getsockname()[1]}"
-        expect(connections(test, "user", target), ["closed"], "with -n user")
-        expect(connections(test, "user,lan", target), ["closed"], "with -n user,lan")
-        expect(connections(test, "user,host-loopback", target), ["open"], "with host-loopback")
-
-
-@check("a forwarded port leads to a server in the VM")
-def check_a_forwarded_port_leads_to_a_server_in(test):
-    with socket.create_server(("127.0.0.1", 0)) as unused:
-        port = unused.getsockname()[1]
-    serve = (
-        "import os, socket\n"
-        "server = socket.create_server(('', 80))\n"
-        "if os.fork() == 0: server.accept()[0].sendall(b'hello from the VM')\n"
-    )
-    with test.started("server", options=["-n", f"user,fwd={port}:80"]) as execute:
-        succeeded(execute("python3", "-c", serve))
-        with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
-            expect(connection.makefile("rb").read(), b"hello from the VM")
-
-
-@check("a network device passed as an open file carries data unchanged")
-def check_a_network_device_passed_as_an_open_file(test):
-    command = test.boot_command(
-        "echo.py", "-m", 1024, interpreter="python3", arguments="NETWORK_PARAMETERS"
-    )
-    helper = [sys.executable, ROOT / "tests/tap_echo.py", "100"]
-    succeeded(
-        subprocess.run(
-            ["unshare", "-Urn", *helper, *command], capture_output=True, text=True, timeout=60
-        )
-    )
 
 
 # Everything around it

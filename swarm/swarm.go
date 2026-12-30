@@ -41,6 +41,7 @@ type swarm struct {
 	Output      string   `json:"copy_out,omitempty"`
 	Directory   string   `json:"vm_directory,omitempty"`
 	Network     string   `json:"network,omitempty"`
+	Allowed     []string `json:"allowed_servers,omitempty"`
 	DiskWrites  string   `json:"disk_writes_mib,omitempty"`
 	Variables   []string `json:"variables,omitempty"`
 	TimeLimit   float64  `json:"time_limit_seconds"`

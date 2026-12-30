@@ -110,8 +110,13 @@ computer's memory, set a limit once. It holds for all your VMs together, and fur
 
 [How to choose the numbers](docs/many-vms.md).
 
-**Network.** `-n user` gives access to the internet, but not to your computer or local network. For servers in the
-VM, use `fvm forward`.
+**Network.** A VM has no internet access until you allow it, one server at a time:
+
+    fvm run --allow pypi.org --allow files.pythonhosted.org dev -- pip install requests
+
+If something else was blocked, `fvm` tells you its name afterwards. `*.example.com` stands for everything below
+`example.com`, and `github.com:22` for another port than 80 and 443. `-n user` opens all of the internet instead. Neither gives
+access to your computer or local network. For servers in the VM, use `fvm forward`.
 
 **Your own image.** Write a directory with a `recipe` and a `setup.sh` that installs what you need, then run
 `fvm image build NAME DIRECTORY`. See [images](docs/images.md). A recipe can be a single line, `base = debian:12`. To keep the
@@ -130,7 +135,7 @@ your computer.
 | | |
 |---|---|
 | Files | It sees the image and what you copy in. Its changes are lost when the VM ends, unless you started it with `--keep`, or `pull` them, which has no size limit |
-| Network | None. With `-n user`: public IPv4 addresses and name lookups, but not your computer or private networks |
+| Network | None. With `--allow NAME`: this server on the internet. With `-n user`: all public IPv4 addresses and name lookups, but not your computer or private networks |
 | Memory and CPUs | What the image specifies; 4 GB and 4 CPUs for `dev` |
 | Disk writes | 4 GB by default (`-q MIB`), kept in your computer's memory. So a `dev` VM can take up to 8 GB of it in total. After that, writes fail. With `--keep`: to a file on your disk, until that is nearly full or the limit from `-q` is reached |
 | Time | Unlimited, unless you set `-t SECONDS` for a command |
@@ -142,6 +147,7 @@ What this does **not** protect you from:
 - **Mistakes in this project.** It is a prototype that nobody independent has reviewed. It was tested on two computers with
   AMD processors, and for an hour on Intel, in rented machines at AWS.
 - **Leaks through the internet.** Code with `-n user` can send away everything it sees, including the project you copied in.
+  With `--allow` it can still send it to the servers you allowed, and [some of them](docs/security.md#allowed-servers) pass things on.
 - **What you take out.** Files from `pull` are as untrusted as the code: look before you run a build script or open the
   directory in an editor or git. The same goes for output, which can contain control codes for your terminal.
 - **Heavy use.** CPU time and network traffic are not limited, and the number of VMs only if you set

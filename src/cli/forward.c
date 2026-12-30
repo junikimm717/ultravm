@@ -7,19 +7,18 @@
 #include <errno.h>
 #include <netinet/in.h>
 #include <poll.h>
-#include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
-#include <sys/time.h>
 #include <unistd.h>
 
 #include "../agent/protocol.h"
 #include "fvm.h"
 #include "guest_channel.h"
+#include "relay.h"
 #include "vm.h"
 
 #define MAX_PORTS 16
@@ -62,28 +61,6 @@ static int listen_here(uint16_t port)
 	return listener;
 }
 
-static bool read_exactly(int fd, void *data, size_t length)
-{
-	uint8_t *next = data;
-	while (length) {
-		ssize_t count = read(fd, next, length);
-		if (count < 0 && errno == EINTR)
-			continue;
-		if (count <= 0)
-			return false;
-		next += count;
-		length -= count;
-	}
-	return true;
-}
-
-// With a time limit for reading, or without one if it is 0. A hostile VM may never answer.
-static void limit_reading(int fd, int seconds)
-{
-	struct timeval limit = {.tv_sec = seconds};
-	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
-}
-
 // Returns the connection, which the VM keeps open for as long as it runs. Prints the ports if
 // wanted. The list comes from the VM, but whatever it sends are numbers, and they have to go up.
 static int request_list(const char *vm_name, bool print)
@@ -107,36 +84,6 @@ static int request_list(const char *vm_name, bool print)
 	die("the VM %s does not answer. It has to be started with this version of fvm", vm_name);
 }
 
-// Waits for data. Returns false if there is no point, because nobody would take it.
-static bool wait_for_data(int from, int to)
-{
-	struct pollfd waiting[] = {{from, POLLIN, 0}, {to, 0, 0}};
-	while (poll(waiting, 2, -1) < 0) {
-		if (errno != EINTR)
-			return false;
-	}
-	return !waiting[1].revents;
-}
-
-struct direction {
-	int from, to;
-};
-
-static void *pass_on(void *argument)
-{
-	const struct direction *direction = argument;
-	uint8_t buffer[65536];
-	while (wait_for_data(direction->from, direction->to)) {
-		ssize_t length = read(direction->from, buffer, sizeof(buffer));
-		if (length < 0 && errno == EINTR)
-			continue;
-		if (length <= 0 || !write_all(direction->to, buffer, length, 0))
-			break;
-	}
-	shutdown(direction->to, SHUT_WR);
-	return NULL;
-}
-
 static void end_with_parent(void)
 {
 	prctl(PR_SET_PDEATHSIG, SIGKILL);
@@ -158,12 +105,7 @@ static void serve_client(const char *vm_name, int client, uint16_t port)
 		return;
 	}
 	limit_reading(connection, 0);
-	struct direction to_vm = {client, connection}, from_vm = {connection, client};
-	pthread_t thread;
-	if (pthread_create(&thread, NULL, pass_on, &to_vm))
-		return;
-	pass_on(&from_vm);
-	pthread_join(thread, NULL);
+	relay(client, connection);
 }
 
 static void accept_client(const char *vm_name, int listener, uint16_t port)

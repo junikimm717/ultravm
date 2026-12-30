@@ -14,6 +14,10 @@
 	"  -n NETWORK     give the VM a network connection; without this it has none\n" \
 	"                   user       the internet, but not this machine or its local network\n" \
 	"                   user,lan   the local network and this machine as well\n" \
+	"  --allow NAME   let the VM reach this server on the internet, nothing else; can be\n" \
+	"                 repeated. pypi.org is one, *.pypi.org are all below it, and with\n" \
+	"                 github.com:22 it is another port than 80 and 443. At the end, fvm\n" \
+	"                 says what was blocked. Not together with -n\n" \
 	"  -q MIB         how much the VM may write to its disk (default: 4096). What it writes\n" \
 	"                 is kept in memory. Beyond the limit, writes fail. With --keep: how\n" \
 	"                 big the disk may become (default: as long as there is space)\n" \

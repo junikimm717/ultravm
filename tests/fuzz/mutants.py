@@ -286,7 +286,9 @@ EGRESS_MUTANTS = [
         " &&\n\t\t    destination_port == DNS_PORT",
         "",
     ),
-    Mutant("172.16.0.0/12 too narrow", "egress_filter.c", "{0xac100000, 12}", "{0xac100000, 16}"),
+    Mutant(
+        "172.16.0.0/12 too narrow", "internal_networks.h", "{0xac100000, 12}", "{0xac100000, 16}"
+    ),
     Mutant(
         "host addresses forgotten",
         "egress_filter.c",

@@ -96,6 +96,12 @@ func defineRunFlags(flags *flag.FlagSet, s *swarm, count *int, each *string) {
 		"(default with -i: /work)")
 	flags.StringVar(&s.Network, "n", "", "`network` for each VM, such as user, for the internet.\n"+
 		"Without this they have none. See: fvm run --help")
+	flags.Func("allow", "let the VMs reach this `server` on the internet, and nothing else;\n"+
+		"can be repeated. See: fvm run --help",
+		func(server string) error {
+			s.Allowed = append(s.Allowed, server)
+			return nil
+		})
 	flags.StringVar(&s.DiskWrites, "q", "", "how many `MiB` each VM may write to its disk")
 	flags.Int64Var(&s.OutputLimit, "max-output", 100,
 		"keep this many `MiB` of what a job prints, and drop the rest")

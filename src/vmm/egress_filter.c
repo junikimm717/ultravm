@@ -2,6 +2,7 @@
 // Decides which packets of the guest may leave with -n user: those to the internet, but not to the
 // host or to private networks, unless ",lan" is given.
 #include "egress_filter.h"
+#include "internal_networks.h"
 #include "util.h"
 
 #include <ifaddrs.h>
@@ -20,22 +21,6 @@
 #define DHCP_CLIENT_PORT 68
 
 struct egress_filter egress_filter;
-
-static const struct {
-	uint32_t network;
-	int prefix_length;
-} internal_networks[] = {
-    {0x00000000, 8},  // 0.0.0.0/8, this network
-    {0x0a000000, 8},  // 10.0.0.0/8, private
-    {0x64400000, 10}, // 100.64.0.0/10, shared by customers of a provider
-    {0x7f000000, 8},  // 127.0.0.0/8, loopback
-    {0xa9fe0000, 16}, // 169.254.0.0/16, link-local, also metadata services of clouds
-    {0xac100000, 12}, // 172.16.0.0/12, private
-    {0xc0000000, 24}, // 192.0.0.0/24, protocol assignments
-    {0xc0a80000, 16}, // 192.168.0.0/16, private
-    {0xc6120000, 15}, // 198.18.0.0/15, benchmarks
-    {0xe0000000, 3},  // 224.0.0.0 and above, multicast and reserved
-};
 
 static uint32_t read_be16(const uint8_t *bytes)
 {
@@ -68,11 +53,8 @@ void egress_find_host_addresses(void)
 
 static bool is_internal(uint32_t address)
 {
-	for (unsigned i = 0; i < ARRAY_SIZE(internal_networks); i++) {
-		uint32_t difference = address ^ internal_networks[i].network;
-		if (!(difference >> (32 - internal_networks[i].prefix_length)))
-			return true;
-	}
+	if (is_in_internal_network(address))
+		return true;
 	for (int i = 0; i < egress_filter.host_address_count; i++)
 		if (egress_filter.host_addresses[i] == address)
 			return true; // the host may have public addresses, too

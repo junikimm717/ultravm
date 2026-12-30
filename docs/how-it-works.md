@@ -43,6 +43,25 @@ once. So VMs have a second device, a virtio-vsock, which provides up to 64 direc
 either, and only the host can open them. Each `exec`, `push`, `pull` and `save` uses one. With `fvm forward`, so does each
 program that connects to the port, and the agent connects to the port inside the VM.
 
+## Reaching only some servers
+
+A VM that was started with `--allow` has no connection to a network either. Instead, a second process of `fvm` on the host, the
+gatekeeper, opens connections for it, and the agent in the VM pretends to be the internet:
+
+1. A program looks up a name. The agent asks the gatekeeper whether it is allowed. If not, the name does not exist, and the
+   gatekeeper notes it for the message at the end. If it is, the agent makes up an address for it. Nobody outside learns of this.
+2. The program connects to that address. All connections lead to the agent, which knows the name that belongs to the address.
+3. The gatekeeper keeps a few direct connections to the agent open. The agent takes one of them, and sends the name and the port.
+4. The gatekeeper checks them against the list, looks up the real address, makes sure that it is on the internet, connects, and
+   passes on the data in both directions.
+
+So the VM never opens a connection to the host, and `fastvm` does not know about any of this. The agent does its part in a network
+namespace, a separate set of network settings of Linux, which is part of the snapshot. Starting takes about 2 ms longer
+with `--allow` (measured on one laptop).
+
+Only TCP works this way, so there is no `ping` and no HTTP/3; programs then use HTTP/2 or older. Up to 56 connections can be open at
+once, and others wait for their turn.
+
 ## VMs that keep their disk
 
 Usually, all VMs of an image share its disk, and what one writes stays in memory until it ends. With `fvm start --keep`, a VM

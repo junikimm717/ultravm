@@ -87,12 +87,34 @@ Some things to know:
 - `lan` turns off the address rules and allows IPv6; the host's own `127.0.0.1` stays closed unless you add `host-loopback`.
 - The other kinds of network, `tap:`, `unix:` and `fd:`, are **not** filtered.
 
+## Allowed servers
+
+With `--allow NAME`, the VM has no network. A process on the host, the gatekeeper, opens single connections for it
+([how](how-it-works.md#reaching-only-some-servers)):
+
+- It decides by the name and port that the VM asks for. Everything that the agent in the VM does can be faked by a guest, but only
+  allowed names get through.
+- It looks up the name itself, and only connects to IPv4 addresses on the internet: by the same list as `-n user`, and not to
+  networks that the host is directly connected to. This holds for every connection, so a name cannot lead to your network later.
+- Names that are not allowed are never looked up. So they cannot carry data out.
+- It runs as your user, outside of the sandbox of `fastvm`. It gives up access to your files, except for reading `/etc`
+  and what else is needed to look up names, and cannot start programs. This needs Landlock (Linux 5.13 or newer); without it, there is
+  no such protection. Whoever took it over could still connect to anything your computer can reach, also in your network.
+
+What this does **not** prevent:
+
+- **Leaks through the allowed servers.** Whoever can upload something there, or read its logs, can receive data. `github.com` allows
+  this to anybody with an account, for example.
+- **Other sites of the same provider.** Many sites share the servers of companies such as Cloudflare. The gatekeeper does not look into the
+  encrypted connection, so a guest may be able to ask such a server for another site than the one you allowed.
+- **Allowed names that lead elsewhere.** Whoever owns the name decides which server on the internet that is.
+
 ## Direct connections
 
 `fvm forward`, and all commands for VMs from `fvm start`, do not use the network. They go through a device that only connects the
 host with the agent in the VM:
 
-- Only the host opens connections. If the VM tries to, it is refused.
+- Only the host opens connections. If the VM tries to, it is refused. This is also true with `--allow`.
 - The hypervisor does not interpret what goes over them. It limits their number (64) and what waits in each (64 KiB), and ends a
   connection that breaks the rules, without touching the others.
 - The device is there in every VM, but only those from `fvm start` have a socket on the host where clients can connect.
@@ -124,6 +146,7 @@ host with the agent in the VM:
 | Rules for direct connections | 16 checks of what must hold although nothing crashes otherwise, such as limits and separation. 17 broken versions must be noticed | `make test-policy` |
 | System call filter | The real filter is evaluated for every 32-bit call number and every device command (ioctl) | `make test-policy` |
 | Network rules | The real check runs for every IPv4 address, and for crafted packets. 7 weakened versions of the rules must be noticed | `make test-policy` |
+| Allowed servers | Allowed and forbidden names, ports and addresses are tried from a VM, with real sites on the internet. The messages between the VM and the gatekeeper have not been tested with generated input | `make test` |
 | Hypervisor taken over | A special build of `fastvm` tries 16 forbidden things, such as opening a file or starting a program, from two different threads. Each must end the process. With the system call filter off, the other layers have to stop a selection of them | `make test` and [`tests/sandbox/`](../tests/sandbox/) |
 | Nothing runs before the sandbox | Threads must do nothing until `fastvm` releases them, which it does right after switching on the system call filter. The test covers the waiting, not the order in `main.c` | `make test` |
 | Clients that crash | `fvm` is killed in the middle of transfers; the next command must not be affected | `make test` |

@@ -6,6 +6,8 @@
 #include <stddef.h>
 #include <sys/types.h>
 
+#include "gatekeeper.h"
+
 struct vm_options {
 	const char *network;      // for fastvm -n; NULL: none
 	const char *write_budget; // for fastvm -q, in MiB
@@ -14,11 +16,14 @@ struct vm_options {
 	const char *record_ms;    // for fastvm -W; NULL: a normal VM
 	const char *own_disk;     // the VM writes to this file; NULL: to memory
 	const char *disk_limit;   // for fastvm -g: how big that may become, in MiB
+	struct allowlist allowed; // servers that the VM may reach without a network
 };
 
 struct vm {
 	pid_t pid;
 	int messages; // a pipe with what fastvm has to say, unless it shares our stderr
+	struct gatekeeper gatekeeper; // only if there are allowed servers
+	int blocked_log;              // of the gatekeeper, or -1
 };
 
 // Both of the following wait until the limits allow another VM.
@@ -28,6 +33,12 @@ struct vm start_private_vm(const char *snapshot, const struct vm_options *option
 
 // Starts a VM that stays, and that connect_to_vm() can find.
 struct vm start_named_vm(const char *snapshot, const struct vm_options *options, const char *name);
+
+// Until programs in the VM can reach the allowed servers. Returns false if that did not work.
+bool wait_for_servers(const struct vm *vm);
+
+// Opens the list of what was blocked for a running VM. Returns -1 if nothing is allowed for it.
+int open_blocked_log(const char *name);
 
 // Prints the VM's messages, until none has come for this many milliseconds.
 void show_messages(const struct vm *vm, int patience);

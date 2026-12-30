@@ -34,6 +34,7 @@
 #define START_TIME_LIMIT 10         // seconds until a new VM has to respond
 #define RECORDED_TIME "300"         // milliseconds of a VM's start, see record_start()
 #define KEEP_OPTION 256             // --keep has no short form
+#define ALLOW_OPTION 257            // nor has --allow
 #define LAST_MESSAGE_WAIT 300       // milliseconds for a VM that failed to say why
 
 struct options {
@@ -151,6 +152,10 @@ static int run(struct options *options, char **arguments)
 	const char *snapshot = find_snapshot(arguments[0]);
 	int channel, status = 0;
 	struct vm vm = start_private_vm(snapshot, &options->vm, &channel);
+	if (!wait_for_servers(&vm)) {
+		show_messages(&vm, LAST_MESSAGE_WAIT);
+		die("the VM did not start (to see its console: fvm run -v ...)");
+	}
 	// Counts for the upload and the command together, but not for preparing the image or
 	// waiting for other VMs to end.
 	options->command.deadline = deadline_after(options->time_limit);
@@ -174,6 +179,10 @@ static int run(struct options *options, char **arguments)
 	show_messages(&vm, status == EXIT_FVM_FAILED ? LAST_MESSAGE_WAIT : 0);
 	// We do not wait for the VM to be gone: that takes the kernel tens of milliseconds.
 	kill(vm.pid, SIGKILL);
+	if (vm.blocked_log >= 0) {
+		kill(vm.gatekeeper.pid, SIGKILL);
+		show_blocked(vm.blocked_log, 0);
+	}
 	if (has_failed)
 		fprintf(stderr, "fvm: the VM ended before the command did\n");
 	return status;
@@ -226,7 +235,7 @@ static int start(struct options *options, char **arguments)
 	check.when_started = launch_is_done;
 	check.output = STDERR_FILENO;
 	int channel = connect_to_vm(name);
-	if (channel < 0 || run_in_guest(channel, &check)) {
+	if (channel < 0 || run_in_guest(channel, &check) || !wait_for_servers(&vm)) {
 		show_messages(&vm, LAST_MESSAGE_WAIT);
 		kill(vm.pid, SIGKILL);
 		stop_vm(name);
@@ -242,9 +251,14 @@ static int exec(struct options *options, char **arguments)
 {
 	choose_command(options, arguments);
 	options->command.deadline = deadline_after(options->time_limit);
-	int status = run_in_guest(connect_or_die(arguments[0]), &options->command);
+	int channel = connect_or_die(arguments[0]);
+	int blocked_log = open_blocked_log(arguments[0]);
+	off_t seen = lseek(blocked_log, 0, SEEK_END);
+	int status = run_in_guest(channel, &options->command);
 	if (status == EXIT_FVM_FAILED)
 		fprintf(stderr, "fvm: lost the connection to the VM\n");
+	if (blocked_log >= 0)
+		show_blocked(blocked_log, seen);
 	return status;
 }
 
@@ -367,7 +381,10 @@ static char **parse_options(const struct subcommand *subcommand, struct options 
 			    char **argv)
 {
 	static const struct option long_options[] = {
-	    {"help", no_argument, NULL, 'h'}, {"keep", no_argument, NULL, KEEP_OPTION}, {0}};
+	    {"help", no_argument, NULL, 'h'},
+	    {"keep", no_argument, NULL, KEEP_OPTION},
+	    {"allow", required_argument, NULL, ALLOW_OPTION},
+	    {0}};
 	int option;
 	optind = 2;
 	// The + stops at the first argument that is not an option: the rest is for the command.
@@ -402,6 +419,9 @@ static char **parse_options(const struct subcommand *subcommand, struct options 
 		case 'W':
 			options->vm.patience = parse_seconds(option, optarg);
 			break;
+		case ALLOW_OPTION:
+			allow_server(&options->vm.allowed, optarg);
+			break;
 		case KEEP_OPTION:
 			options->keep = true;
 			break;
@@ -415,6 +435,8 @@ static char **parse_options(const struct subcommand *subcommand, struct options 
 			explain_usage(subcommand);
 		}
 	}
+	if (options->vm.network && options->vm.allowed.count)
+		die("use either -n or --allow: a VM with a network can reach more than is allowed");
 	return argv + optind;
 }
 

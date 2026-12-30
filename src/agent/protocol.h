@@ -49,6 +49,21 @@
 #define DIRECT_LIST 'L'
 // From here on, the connection works as described above. So several commands can run at once.
 #define DIRECT_COMMANDS 'C'
+// The next two let programs in the VM reach servers outside, as far as the host allows it. The VM
+// has no network for that, and still opens no connections: it uses those that the host has opened.
+//
+// Followed by the number of ports (1 byte), and the ports, 2 bytes each, little endian. From then
+// on the agent accepts connections of programs to any address, on these ports. It answers with 0,
+// or else an error number in one byte. After that it asks for every name that a program looks up:
+// its length (1 byte), and the name. The host answers with 1 if the VM may use it, or else 0.
+#define DIRECT_NAMES 'N'
+// Waits until a program wants to connect. Then the agent sends the port (2 bytes, little endian),
+// the length of the name (1 byte), and the name, or an address if the program has not looked up
+// any. The host answers with 0, or else an error number in one byte. After the 0, the connection is
+// that to the server.
+#define DIRECT_OUTSIDE 'O'
+#define OUTSIDE_MAX_PORTS 16
+#define NAME_MAX_BYTES 253
 
 // Limits for one command. The host checks them, because the agent ignores what goes beyond.
 #define COMMAND_MAX_ARGUMENTS 4096

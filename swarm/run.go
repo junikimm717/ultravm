@@ -81,6 +81,17 @@ func (l *limitedFile) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
+func (s *swarm) networkArguments() []string {
+	var arguments []string
+	if s.Network != "" {
+		arguments = append(arguments, "-n", s.Network)
+	}
+	for _, server := range s.Allowed {
+		arguments = append(arguments, "--allow", server)
+	}
+	return arguments
+}
+
 // fvmArguments needs the directory for the results of the job.
 func (s *swarm) fvmArguments(j job, directory string) []string {
 	input := s.input(j)
@@ -93,7 +104,7 @@ func (s *swarm) fvmArguments(j job, directory string) []string {
 			arguments = append(arguments, option, value)
 		}
 	}
-	add("-n", s.Network)
+	arguments = append(arguments, s.networkArguments()...)
 	add("-q", s.DiskWrites)
 	add("-w", s.Directory)
 	add("-i", strings.ReplaceAll(s.Input, inputMark, input))
@@ -187,9 +198,7 @@ func tryImage(fvm string, s *swarm) error {
 	if s.DiskWrites != "" {
 		arguments = append(arguments, "-q", s.DiskWrites)
 	}
-	if s.Network != "" {
-		arguments = append(arguments, "-n", s.Network)
-	}
+	arguments = append(arguments, s.networkArguments()...)
 	command := exec.Command(fvm, append(arguments, s.imageToRun(), "--", "true")...)
 	command.Dir = s.WorkingDir
 	complaints := &lastWords{} // a person may read them on another computer
