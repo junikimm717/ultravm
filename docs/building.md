@@ -54,4 +54,4 @@ All workflows are started by hand, under Actions, "Run workflow":
 | Image | Builds and exports an image with the result of a Build run | yes |
 | Lint | Checks formatting, file locations, licences and links | no |
 
-They have not run on GitHub yet.
+Build and Lint take about 17 minutes and one minute. Test needs a runner with a new `passt`, such as `ubuntu-26.04`.

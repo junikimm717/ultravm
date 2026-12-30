@@ -91,6 +91,7 @@ for name in ext4 overlay tmpfs fuse squashfs erofs proc cgroup2 bpf tracefs huge
     filesystem "$name"
 done
 
-dmesg | grep -E 'WARNING|BUG|Oops|Call Trace|warp' |
+# The first is about the processor of the host, and no problem of ours
+dmesg | grep -v 'Speculative Return Stack Overflow' | grep -E 'WARNING|BUG|Oops|Call Trace|warp' |
     sed 's/^/missing silence in the kernel log: /' || true
 echo "tried $tried"

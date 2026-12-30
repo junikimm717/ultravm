@@ -30,8 +30,9 @@ for ((i = 0; i < cpus; i++)); do
     echo "random $(cat "/tmp/random$i")"
 done
 sleep 0.2
-# Intel processors announce how they will treat split locks, which is no problem
-dmesg | grep -v 'split lock detection' |
+# Some processors announce how they treat split locks, or that the host lacks an update against one
+# of their bugs (SRSO). Neither is a problem of ours.
+dmesg | grep -vE 'split lock detection|Speculative Return Stack Overflow' |
     grep -iE 'warn|bug:|stalls|stalled|lockup|call trace|hung' |
     sed 's/^/problem /' || true
 echo "finished clone"

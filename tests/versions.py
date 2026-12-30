@@ -4,7 +4,9 @@
 import concurrent.futures
 import contextlib
 import os
+import pathlib
 import subprocess
+import tempfile
 import time
 
 from harness import IMAGE, check, expect, succeeded
@@ -13,8 +15,9 @@ from harness import IMAGE, check, expect, succeeded
 @contextlib.contextmanager
 def home_with(test, *names):
     """Images in a directory of their own: small copies, which differ only in what they say."""
-    home = test.scratch / "home"
-    (home / "images").mkdir(parents=True)
+    # Not always the same one: on a computer with few CPUs, these tests share a scratch directory
+    home = pathlib.Path(tempfile.mkdtemp(prefix="home", dir=test.scratch))
+    (home / "images").mkdir()
     environment = {"FVM_HOME": str(home)}
 
     def fvm(*arguments, **more):

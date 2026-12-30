@@ -23,7 +23,8 @@ from](#what-it-doesnt-protect-you-from) before you rely on it.
 ## Install
 
 You need Linux on an x86-64 processor, with access to `/dev/kvm`, and four common programs. On Debian, Ubuntu and Fedora, the packages are
-called `passt`, `python3`, `zstd` and `e2fsprogs`.
+called `passt`, `python3`, `zstd` and `e2fsprogs`. The `passt` of Ubuntu 24.04 is too old for building images and for `-n user`: use a newer
+Ubuntu, or get it from [passt.top](https://passt.top).
 
 Download the [latest release](https://github.com/junikimm717/ultravm/releases/latest), and install it into `~/.local`. This needs no root:
 
