@@ -16,7 +16,7 @@
 // KVM needs three pages for itself on Intel CPUs, at an address the guest does not use
 #define TSS_ADDRESS 0xfffbd000ul
 
-struct vm vm = {.place_fd = -1, .vcpu_count = 1};
+struct vm vm = {.vcpu_count = 1};
 
 void vm_create(void)
 {

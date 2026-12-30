@@ -105,7 +105,7 @@ func (s *swarm) fvmArguments(j job, directory string) []string {
 	}
 	add("-e", "ULTRAVM_JOB="+strconv.Itoa(int(j)))
 	add("-e", "ULTRAVM_INPUT="+input)
-	arguments = append(arguments, s.Image, "--")
+	arguments = append(arguments, s.imageToRun(), "--")
 	for _, word := range s.Command {
 		arguments = append(arguments, strings.ReplaceAll(word, inputMark, input))
 	}
@@ -190,7 +190,7 @@ func tryImage(fvm string, s *swarm) error {
 	if s.Network != "" {
 		arguments = append(arguments, "-n", s.Network)
 	}
-	command := exec.Command(fvm, append(arguments, s.Image, "--", "true")...)
+	command := exec.Command(fvm, append(arguments, s.imageToRun(), "--", "true")...)
 	command.Dir = s.WorkingDir
 	complaints := &lastWords{} // a person may read them on another computer
 	command.Stderr = complaints

@@ -20,7 +20,7 @@ installation() {
     fi
 }
 
-# Workers use fvm and the image for each job, so neither may change under them.
+# Workers use fvm for each job, so it may not change under them.
 refuse_during_swarm() {
     local lock
     for lock in "$cache"/*/ultravm.lock; do
@@ -72,9 +72,15 @@ print_image_id() {
     fi
 }
 
+# name_image ID NAME. Prints nothing if there is no image with that ID.
+name_image() {
+    if fvm image name "$1" "$2" 2>/dev/null; then
+        echo "done"
+    fi
+}
+
 # import_image NAME SHA256, with the exported image on stdin
 import_image() {
-    refuse_during_swarm
     make_work_directory
     cat >"$work/image"
     fvm image import "$1" "$work/image" "$2"

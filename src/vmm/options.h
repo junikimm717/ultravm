@@ -3,6 +3,7 @@
 #pragma once
 #include "sandbox.h"
 #include "virtio.h"
+#include "vm.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -18,7 +19,8 @@ struct options {
 	char *network;
 	const char *channel;
 	const char *direct;
-	int place_fd; // -1: none
+	int held_fds[MAX_HELD_FDS];
+	int held_count;
 	const char *snapshot_to_save;
 	const char *snapshot_to_restore;
 	int training_ms;

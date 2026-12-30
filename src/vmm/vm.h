@@ -7,6 +7,7 @@
 
 #define MAX_VCPUS 64
 #define MAX_CPUID_ENTRIES 256
+#define MAX_HELD_FDS 2
 
 struct vcpu {
 	int fd;
@@ -17,7 +18,7 @@ struct vcpu {
 struct vm {
 	int kvm_fd;
 	int fd;
-	int place_fd; // never used, only kept open; -1 if there is none
+	int held_fds[MAX_HELD_FDS]; // never used, only kept open; 0 where there is none
 	int vcpu_count;
 	size_t run_size;
 	struct vcpu vcpus[MAX_VCPUS];

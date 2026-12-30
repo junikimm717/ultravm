@@ -6,14 +6,8 @@ import os
 import shutil
 
 from image_common import VMS, die, persist, say, work_directory
-from image_disk import (
-    Image,
-    copy_disk,
-    current_key,
-    has_current_snapshot,
-    make_snapshot,
-    recipe_without_base,
-)
+from image_disk import copy_disk, current_key, has_current_snapshot, make_snapshot
+from image_store import Image, check_name, find_image, recipe_without_base
 
 
 def share_file(path, target):
@@ -26,12 +20,12 @@ def share_file(path, target):
 
 
 def keep(options):
-    image, vm = Image(options.image), Image(options.name, VMS)
+    check_name(options.name, "VM")
+    image, vm = find_image(options.image), Image(options.name, VMS)
     with vm.locked(), work_directory() as work:
         if vm.disk.exists():
             die(f"there already is a VM named {vm.name}")
         with image.locked():
-            image.must_exist()
             say(f"copying the disk of {image.name}")
             # With the same time of change, by which fastvm recognises the disk of a snapshot
             copy_disk(image.disk, work / "disk", "--preserve=timestamps")
@@ -56,7 +50,8 @@ def prepare(options):
 def forget(options):
     vm = Image(options.name, VMS)
     with vm.locked():
-        vm.must_exist()
+        if not vm.disk.exists():
+            die(f"there is no VM named {vm.name} (to see all: fvm ls)")
         with open(vm.disk, "rb") as disk:
             try:
                 fcntl.flock(disk, fcntl.LOCK_EX | fcntl.LOCK_NB)  # fastvm holds this

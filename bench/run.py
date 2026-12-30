@@ -39,12 +39,14 @@ class Bench:
         self.own_cpus = os.sched_getaffinity(0) - cpus if cpus else os.sched_getaffinity(0)
         self.vm_cpus = cpus or self.own_cpus
         home = os.environ.setdefault("FVM_HOME", str(ROOT / "build/test-home"))
-        self.image = pathlib.Path(home).resolve() / f"images/{IMAGE}.ext4"
+        self.home = pathlib.Path(home).resolve()
         os.environ["XDG_RUNTIME_DIR"] = str(self.scratch)  # keeps our VMs apart from the user's
 
     def prepare(self):
-        if not self.image.exists():
+        name = self.home / "names" / IMAGE
+        if not name.exists():
             subprocess.run([self.fvm, "image", "build", IMAGE, ROOT / "images" / IMAGE], check=True)
+        self.image = self.home / f"images/{name.read_text().split()[0]}.ext4"
         subprocess.run([self.fvm, "run", IMAGE, "--", "true"], check=True)
         self.make_initrd()
         self.make_snapshot()

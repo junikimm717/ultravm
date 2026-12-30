@@ -74,7 +74,8 @@ static const char usage_text[] =
     "\n"
     "Running many VMs:\n"
     "  -l FD          keep this open file descriptor until the VM has ended and its memory is\n"
-    "                 free. A lock on it then shows others that the VM is there\n"
+    "                 free. A lock on it then shows others that the VM is there. Can\n"
+    "                 be given twice\n"
     "\n"
     "Security and debugging:\n"
     "  -S on|no-userns|off\n"
@@ -132,12 +133,14 @@ static void parse_disk(struct options *options, char *specification)
 }
 
 // Other programs that we start must not have it: they can outlive the VM.
-static int parse_place(const char *text)
+static void hold_file(struct options *options, const char *text)
 {
+	if (options->held_count == MAX_HELD_FDS)
+		usage_error("too many options -l");
 	int fd = parse_number('l', text, STDERR_FILENO + 1, INT_MAX);
 	if (fcntl(fd, F_SETFD, FD_CLOEXEC))
 		die_errno("file descriptor %d of -l", fd);
-	return fd;
+	options->held_fds[options->held_count++] = fd;
 }
 
 static void parse_option(struct options *options, int option, char *value)
@@ -173,7 +176,7 @@ static void parse_option(struct options *options, int option, char *value)
 		options->direct = value;
 		break;
 	case 'l':
-		options->place_fd = parse_place(value);
+		hold_file(options, value);
 		break;
 	case 's':
 		options->snapshot_to_save = value;
@@ -231,7 +234,6 @@ struct options parse_command_line(int argc, char **argv)
 	    .memory_mib = 512,
 	    .vcpu_count = 1,
 	    .first_host_cpu = -1,
-	    .place_fd = -1,
 	    .disk_write_budget_mib = 4096,
 	};
 	int option;

@@ -24,7 +24,7 @@ import (
 	"time"
 )
 
-const protocolVersion = 1
+const protocolVersion = 2
 
 // chunkSize limits how much a request transfers, so that a slow connection makes progress.
 const chunkSize = 2 << 20

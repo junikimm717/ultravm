@@ -22,7 +22,7 @@
 	"  -v             show the VM's console and the hypervisor's messages on stderr\n"
 
 #define IMAGE_ARGUMENT \
-	"IMAGE is the name of an image (see: fvm image ls) or the path of a snapshot file.\n"
+	"IMAGE is the name or ID of an image (see: fvm image ls) or the path of a snapshot file.\n"
 
 const char help_overview[] =
 	"usage: fvm COMMAND ...\n"
@@ -139,7 +139,8 @@ const char help_save[] =
 	"usage: fvm save [-t SECONDS] NAME IMAGE\n"
 	"\n"
 	"Makes an image from what is on the disk of a VM that was started with 'fvm start'. New\n"
-	"VMs of it can get other permissions, such as no network. Replaces an existing image.\n"
+	"VMs of it can get other permissions, such as no network. If another image has that\n"
+	"name, it is kept as the previous one (see: fvm image undo --help).\n"
 	"\n"
 	"Running programs do not come along, nor do files in /tmp, /run and /dev/shm. The\n"
 	"image is booted once, and starts its services: those in /etc/rc2.d, where Debian's\n"

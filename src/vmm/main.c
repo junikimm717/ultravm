@@ -24,6 +24,7 @@
 #include "working_set.h"
 
 #include <signal.h>
+#include <string.h>
 #include <unistd.h>
 
 // Linux runs from here on; what is below is only touched briefly
@@ -112,7 +113,7 @@ static void start_threads(void)
 static void apply_settings(const struct options *options)
 {
 	verbose = options->verbose;
-	vm.place_fd = options->place_fd;
+	memcpy(vm.held_fds, options->held_fds, sizeof(vm.held_fds));
 	vm.vcpu_count = options->vcpu_count;
 	training.duration_ms = options->training_ms;
 	disk_write_budget.bytes_left = (uint64_t)options->disk_write_budget_mib << 20;

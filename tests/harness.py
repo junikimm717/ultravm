@@ -76,11 +76,19 @@ class Tester:
         self.scratch = pathlib.Path(scratch)
         home = os.environ.setdefault("FVM_HOME", str(ROOT / "build/test-home"))
         self.images = pathlib.Path(home).resolve() / "images"
-        self.disk = self.images / f"{IMAGE}.ext4"
         # Names of running VMs live here: ours must not clash with the user's.
         os.environ["XDG_RUNTIME_DIR"] = str(self.scratch)
         # The user's limits must not hold up the tests, nor the other way round.
         os.environ["XDG_CONFIG_HOME"] = str(self.scratch / "config")
+
+    def image_file(self, extension, name=IMAGE):
+        """A file of the image that has this name now."""
+        current = (self.images.parent / "names" / name).read_text().split()[0]
+        return self.images / f"{current}.{extension}"
+
+    @property
+    def disk(self):
+        return self.image_file("ext4")
 
     def lock_images(self):
         """Wait for other test runs with the same images. Keep the returned file open."""
@@ -91,7 +99,7 @@ class Tester:
 
     def prepare_image(self):
         """Build the image if it is missing, and its snapshot if it does not fit this fvm."""
-        if not self.disk.exists():
+        if self.fvm("image", "id", IMAGE).returncode:
             subprocess.run(
                 [self.fvm_path, "image", "build", IMAGE, ROOT / "images" / IMAGE], check=True
             )

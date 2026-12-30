@@ -145,7 +145,8 @@ func workerCommand(arguments []string) (int, error) {
 	if err != nil {
 		return ultravmFailed, err
 	}
-	w := newWorker(context.Background(), files, &vmExecutor{fvm, files}, timeSinceBoot)
+	executor := &vmExecutor{fvm: fvm, directory: files}
+	w := newWorker(context.Background(), files, executor, timeSinceBoot)
 	leash, err := startLeash(filepath.Join(directory, "lease"), w.finish)
 	if err != nil {
 		return ultravmFailed, err
@@ -179,6 +180,7 @@ func listenOn(socket string) (net.Listener, error) {
 type vmExecutor struct {
 	fvm       string
 	directory string
+	image     *heldImage // until this process ends
 }
 
 func (e *vmExecutor) local(plan *swarm) *swarm {
@@ -199,6 +201,11 @@ func (e *vmExecutor) prepare(_ context.Context, plan *swarm, input string) error
 		if err := unpackArchive(input, here.Input); err != nil {
 			return err
 		}
+	}
+	var err error
+	if e.image, err = holdImage(e.fvm, here.WorkingDir, here.imageToRun()); err != nil {
+		return fmt.Errorf("%w. It needs the same version of %s as the others, which ultravm "+
+			"setup copies", err, plan.Image)
 	}
 	return tryImage(e.fvm, here)
 }
@@ -342,18 +349,6 @@ func (s *swarm) checkMachines() error {
 		return errors.New("--lease and --tries have to be at least 1")
 	}
 	return nil
-}
-
-// findWorkingFVM is only for jobs on this machine. Workers find problems themselves.
-func (s *swarm) findWorkingFVM() (string, error) {
-	if len(s.Machines) > 0 {
-		return "", nil
-	}
-	fvm, err := findFVM()
-	if err == nil {
-		err = tryImage(fvm, s)
-	}
-	return fvm, err
 }
 
 // id is the same for all runs of this swarm, so that a resume finds the workers.

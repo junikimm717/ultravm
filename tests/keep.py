@@ -137,7 +137,6 @@ def check_independence(test):
         succeeded(test.fvm("save", "source", copy))
     with kept(test, copy) as (name, execute):
         succeeded(test.fvm("image", "rm", copy))
-        (test.images / f"{copy}.lock").unlink()
         succeeded(execute("sh", "-c", "echo x > /root/x"))
         # The home of the VM is remembered, whatever is set now
         succeeded(test.fvm("stop", name, environment={"FVM_HOME": str(test.scratch / "nothing")}))

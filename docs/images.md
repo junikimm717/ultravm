@@ -65,8 +65,8 @@ What is on the disk comes along, also passwords and keys that somebody has left 
 in `/tmp`, `/run` and `/dev/shm`. The image is booted once, and starts its services as described above. Whatever the first user
 has planted is in there, too: the copies are locked in, but do not take their results for honest.
 
-`fvm save builder dev` replaces the image it came from, for example to repair something. New VMs then have the change, and those
-that are running go on with the old disk. The recipe's `setup.sh` does not know about it, so change that as well, or the
+`fvm save builder dev` gives the name `dev` to the new image, for example to repair something. New VMs then have the change, and those
+that are running go on with the old disk. If it was a mistake, `fvm image undo dev` goes back. The recipe's `setup.sh` does not know about it, so change that as well, or the
 next build brings the old state back.
 
 A recipe is better for the long run, because it shows what is in the image and can be repeated.
@@ -80,15 +80,26 @@ Without a checksum, `import` prints the one it found and goes on. The file works
 part of it: `fvm` makes one on each computer, in a few seconds, and again whenever the processor or the version of `fvm`
 changes. [Why](how-it-works.md#images-and-snapshots).
 
-`fvm image id numbers` prints the same on two computers if they have the same image. Building or saving one makes a new ID. If
-you have `ssh` access to the other computers, [`ultravm setup`](swarms.md#on-several-machines) installs `fvm` and copies the image for you.
+The image keeps its ID, so `fvm image id numbers` prints the same on both computers. If you have `ssh` access to the other computers, [`ultravm setup`](swarms.md#on-several-machines) installs `fvm` and copies the image for you.
 
 ## Manage them
 
     fvm image ls
+    fvm image undo numbers                            # go back to the previous image; again, to undo that
+    fvm image name numbers stable                     # a second name for the same image, without a copy
     fvm image snap numbers                            # make the snapshot again
     fvm image rm numbers
     fvm image clean                                   # delete downloads that are only needed to build again
+
+**Names and IDs.** An image never changes, and has an ID, such as `9c84cac2cf02`. A name only says which image it means at the
+moment. Building, saving or importing makes a new image, and the name moves to it once a VM has started from it. If that
+fails, the name stays where it was. You never need the ID, but every command takes it in place of a name.
+
+Two builds of the same recipe have different IDs. The ID says that something is a copy of the same image, not that the content is equal.
+
+**What is deleted when.** Each name keeps its current and its previous image. Older ones are deleted, except while a VM or a
+[swarm](swarms.md) uses them, or if they have another name. The previous one only takes the space of its disk, not of a snapshot. To
+free that as well: `fvm image clean --previous`.
 
 Images are stored in `~/.local/share/fvm`, or in `$FVM_HOME` if that is set. The disks of VMs from `fvm start --keep` are there, too.
 Such a VM does not need its image any more, and does not change when you build that again.

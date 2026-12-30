@@ -24,8 +24,7 @@ def builder(test, options=()):
     """A VM to save. Afterwards the image is deleted."""
     with test.started("builder", options) as execute:
         yield execute
-    if (test.images / f"{saved(test)}.ext4").exists():
-        succeeded(test.fvm("image", "rm", saved(test)))
+    test.fvm("image", "rm", saved(test))
 
 
 def saved(test):
@@ -66,7 +65,7 @@ def check_save(test):
 
 @check("fvm save: a VM that lies does not get far")
 def check_save_of_a_hostile_vm(test):
-    size = (test.images / "test.ext4").stat().st_size
+    size = test.disk.stat().st_size
     header = f"import struct, sys; w = sys.stdout.buffer.write; w(struct.pack('<Q', {size}))\n"
     block = "w(struct.pack('<Q', {}) + b'x' * 65536)\n"
     lies = {
@@ -89,6 +88,7 @@ def check_save_of_a_hostile_vm(test):
         replace_agent(execute, header + block.format(0) + "w(b'\\xff' * 8)")
         done = test.fvm("save", "builder", saved(test))
         expect((done.returncode, "Traceback" in done.stderr), (125, False), "a broken disk")
+        expect(run_saved(test, "cat", "/root/state"), "good", "what is in the old image")
 
 
 @check("fvm save: stopping it leaves the VM usable")
@@ -107,7 +107,7 @@ def check_save_that_is_stopped(test):
             saving.communicate(timeout=10)
             written = execute("sh", "-c", "echo x > /root/x; sync; cat /root/x")
             expect(written.stdout, "x", f"what can be written after {number.name}")
-        expect((test.images / f"{saved(test)}.ext4").exists(), False, "whether there is an image")
+        expect(test.fvm("image", "id", saved(test)).returncode, 1, "status without an image")
         expect(
             test.fvm("save", "-t", "0.2", "builder", saved(test)).returncode,
             124,

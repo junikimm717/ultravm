@@ -25,6 +25,9 @@ instead: with `sh -c "... {}"`, an input with a quote or a semicolon would becom
 
     ultravm run --each ideas.txt --results out -i . -o /work/log dev -- sh -c 'make test IDEA="$ULTRAVM_INPUT"'
 
+All jobs get the same image: the one that the name meant at the start. You can build or save a new `dev` while a swarm runs. On several
+machines, those that do not have exactly this image get no jobs.
+
 ## The results
 
 Everything about a swarm is in the directory that you gave with `--results`:
@@ -53,7 +56,8 @@ details of each job, for programs and agents. A job is in one of these states:
 `ultravm stop out`, or Ctrl-C, ends the swarm with all of its VMs. This also happens if `ultravm` is killed or crashes: no VM
 is ever left behind, and there is no program in the background. `ultravm resume out` runs the jobs that are missing, and
 with `--failed` also those that failed. Each starts from the beginning, in a new VM. The input directory is not stored: resume
-copies it as it is then.
+copies it as it is then. It uses the same image as before, and refuses to go on if that has been deleted. This happens if its name got
+two newer ones while the swarm was stopped.
 
 The directory with the results may be inside of the one that you copy with `-i`. `fvm` leaves out all directories with results of
 swarms, unless you name one directly.
@@ -85,8 +89,8 @@ has to work without a question.
 there. If something is missing that needs root, such as access to `/dev/kvm`, it says what to do. Run it again after that, or when you have
 updated `fvm` or the image: it only copies what differs. Good to know:
 
-- If a machine has another image with that name, it stays, unless you add `--replace`
-- An older `fvm` in `~/.local` is replaced. While a swarm runs on a machine, nothing is changed there
+- If a machine has another image with that name, the name moves to yours. To go back, run `fvm image undo dev` there
+- An older `fvm` in `~/.local` is replaced. While a swarm runs on a machine, this is refused
 - If you have built `fvm` yourself, it needs a Linux on the other machines that is as new as yours. That from a release runs on older ones, too
 
 The directory from `-i` is sent along, and results come back as soon as a job ends. Machines that are faster get more jobs. `-j` counts

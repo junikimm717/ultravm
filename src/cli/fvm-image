@@ -2,14 +2,15 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """fvm-image: builds, exports and imports the disk images of fvm. People run it as "fvm image".
 
-This file has the commands. The modules image_*.py next to it do the work. An image NAME consists
-of these files in the image directory:
-  NAME.ext4    the disk, which works on any machine
-  NAME.recipe  what it was built from, and how much memory and how many CPUs its VMs get
-  NAME.snap    a VM that has booted from the disk, for this build of fvm on this kind of CPU
-  NAME.key     what NAME.snap was made for, see src/cli/image.c
-  NAME.lock    held while any of these is being changed. Stays when the image is deleted
-VMs that keep their disk have the same files in another directory.
+This file has the commands. The modules image_*.py next to it do the work. An image consists of
+these files in the directory images. ID is 12 hexadecimal digits:
+  ID.ext4      the disk, which works on any machine
+  ID.recipe    what it was built from, and how much memory and how many CPUs its VMs get
+  ID.snap      a VM that has booted from the disk, for this build of fvm on this kind of CPU
+  ID.key       what ID.snap was made for, see src/cli/image.c
+  ID.lock      held while the snapshot is being made
+The directory names says which image a name means, see image_store.py. VMs that keep their disk have
+the same files in another directory, with the name of the VM.
 """
 
 import argparse
@@ -42,25 +43,40 @@ from image_common import (  # noqa: E402
     work_directory,
 )
 from image_disk import (  # noqa: E402
-    Image,
     base_files,
     check_filesystem,
     copy_disk,
     make_snapshot,
     pack_recipe,
-    read_recipe,
-    recipe_without_base,
     run_setup,
     unpack_base,
-    with_new_id,
 )
 from image_download import fetch_layers, pin, write_initramfs  # noqa: E402
 from image_keep import forget, keep, prepare  # noqa: E402
 from image_save import receive_disk  # noqa: E402
+from image_store import (  # noqa: E402
+    NAMES,
+    Image,
+    all_ids,
+    all_names,
+    check_name,
+    convert_named_files,
+    delete_unused,
+    find_image,
+    forget_previous,
+    give_name,
+    new_image,
+    read_name,
+    read_recipe,
+    recipe_without_base,
+    remove_name,
+    swap_versions,
+    without,
+)
 
 
 def build(options):
-    image = Image(options.name)
+    check_name(options.name)
     recipe_file = options.recipe_dir / "recipe"
     recipe = read_recipe(recipe_file)
     if "base" not in recipe:
@@ -80,16 +96,15 @@ def build(options):
             run_setup(work / "disk", recipe, work / "recipe.tar")
         # With the checksum, so that it says what the image was really built from
         text = re.sub(r"(?m)^\s*base\s*=.*$", f"base = {base}", recipe_file.read_text())
-        (work / "recipe").write_text(with_new_id(text))
-        image.replace(work / "disk", work / "recipe")
-    make_snapshot(image)
+        (work / "recipe").write_text(without("id", text))
+        with new_image(options.name, work / "disk", work / "recipe") as image:
+            make_snapshot(image)
     if base != recipe["base"] and "@" not in recipe["base"]:
         say(f"to build from exactly the same again, write this into the recipe:\n  base = {base}")
 
 
 def export_image(options):
-    image = Image(options.name)
-    image.must_exist()
+    image = find_image(options.name)
     with work_directory() as work:
         with image.locked():
             copy_disk(image.disk, work / "copy")
@@ -106,17 +121,17 @@ def export_image(options):
 
 def receive(options):
     """Called by "fvm save", with the disk on stdin."""
-    image = Image(options.name)
+    check_name(options.name)
     recipe, original_disk = (options.original.with_suffix(end) for end in (".recipe", ".ext4"))
     if not recipe.exists() or not original_disk.exists():
         die(f"the image that the VM was started from is gone: {options.original}")
     with work_directory() as work:
-        say(f"copying the disk of the VM to the image {image.name}")
+        say(f"copying the disk of the VM to the image {options.name}")
         receive_disk(sys.stdin.buffer, work / "disk", original_disk.stat().st_size)
         origin = f"# Saved from a VM that was started from {options.original.stem}"
-        (work / "recipe").write_text(with_new_id(recipe_without_base(recipe, origin)))
-        image.replace(work / "disk", work / "recipe")
-    make_snapshot(image)
+        (work / "recipe").write_text(recipe_without_base(recipe, origin))
+        with new_image(options.name, work / "disk", work / "recipe") as image:
+            make_snapshot(image)
 
 
 def download(url, path):
@@ -137,7 +152,7 @@ def check_import(path, expected):
 
 
 def import_image(options):
-    image = Image(options.name)
+    check_name(options.name)
     with work_directory() as work:
         archive = options.source
         if re.match(r"https?://", archive):
@@ -150,45 +165,71 @@ def import_image(options):
             if path.is_symlink() or not path.is_file():
                 die(f"{options.source} is not an image that fvm has exported")
         read_recipe(work / "recipe")
-        image.replace(work / "image.ext4", work / "recipe")
-    make_snapshot(image)
+        with new_image(options.name, work / "image.ext4", work / "recipe") as image:
+            make_snapshot(image)
 
 
 def snap(options):
-    image = Image(options.name)
-    make_snapshot(image, even_if_current=not options.if_needed)
+    make_snapshot(find_image(options.name), even_if_current=not options.if_needed)
 
 
 def print_id(options):
-    image = Image(options.name)
-    with image.locked(), work_directory() as work:
-        image.must_exist()
-        if "id" not in read_recipe(image.recipe):  # from an older version of fvm
-            (work / "recipe").write_text(with_new_id(image.recipe.read_text()))
-            os.replace(work / "recipe", image.recipe)
-        print(read_recipe(image.recipe)["id"])
+    print(find_image(options.name).id)
+
+
+def hold(options):
+    """Called by ultravm, which wants the image to stay as long as it does not close our stdin."""
+    print(find_image(options.name).id, flush=True)
+    sys.stdin.read()
+
+
+def describe(image_id):
+    image = Image(image_id)
+    megabytes = image.disk.stat().st_blocks * 512 >> 20
+    return f"{image_id}\t{megabytes} MB"
 
 
 def list_images(_options):
     if not IMAGES.is_dir():
         return
-    for disk in sorted(IMAGES.glob("*.ext4")):
-        image = Image(disk.name.removesuffix(".ext4"))
-        megabytes = disk.stat().st_blocks * 512 >> 20
-        state = "ready" if image.key.exists() else "snapshot will be made on first use"
-        print(f"{image.name}\t{megabytes} MB\t{state}")
+    with locked_directory(NAMES):  # so that nothing disappears while we look
+        names = all_names()
+        for name, (current, *previous) in names.items():
+            is_ready = Image(current).key.exists()
+            state = "ready" if is_ready else "snapshot will be made on first use"
+            more = f"\tprevious: {describe(previous[0])}" if previous else ""
+            print(f"{name}\t{describe(current)}\t{state}{more}")
+        for image_id in sorted(all_ids() - {i for ids in names.values() for i in ids}):
+            if Image(image_id).disk.exists():
+                print(f"-\t{describe(image_id)}\thas no name, deleted when nobody uses it any more")
+
+
+def must_be_name(name):
+    check_name(name)
+    if not read_name(name):
+        die(f"there is no image named {name} (to see all: fvm image ls)")
+
+
+def name_image(options):
+    check_name(options.new_name)
+    give_name(options.new_name, find_image(options.name).id)
+
+
+def undo(options):
+    must_be_name(options.name)
+    swap_versions(options.name)
+    make_snapshot(find_image(options.name))
+    print(
+        f"{options.name} is {read_name(options.name)[0]} again. The other one is now its previous"
+    )
 
 
 def remove(options):
-    image = Image(options.name)
-    image.must_exist()
-    with image.locked():
-        image.remove_snapshot()
-        image.disk.unlink(missing_ok=True)
-        image.recipe.unlink(missing_ok=True)
+    must_be_name(options.name)
+    remove_name(options.name)
 
 
-def clean(_options):
+def clean(options):
     freed = 0
     with locked_directory(DOWNLOADS):
         for path in DOWNLOADS.iterdir():
@@ -197,6 +238,11 @@ def clean(_options):
     with locked_directory(WORK):
         remove_abandoned_work()
     print(f"deleted {freed / 1e6:.0f} MB of downloads")
+    if options.previous:
+        forget_previous()
+    else:
+        with locked_directory(NAMES):
+            delete_unused()
 
 
 # ---- Command line
@@ -222,7 +268,8 @@ def add_build_command(commands):
         build,
         "Build an image from a recipe",
         "Downloads a container image, unpacks it to a disk, and runs setup.sh as root in a VM that "
-        "has internet access. An existing image of that name is replaced if all of this succeeds.",
+        "has internet access. If all of this succeeds, the image gets the name. Its previous "
+        "image is kept, see undo.",
     )
     command.add_argument("name", metavar="NAME", help="what to call the image")
     command.add_argument(
@@ -253,7 +300,7 @@ def add_export_and_import_commands(commands):
         "import",
         import_image,
         "Add an image that was exported",
-        "An existing image of that name is replaced.",
+        "If another image has that name, it is kept as the previous one, see undo.",
     )
     command.add_argument("name", metavar="NAME", help="what to call the image")
     command.add_argument("source", metavar="FILE_OR_URL", help="the exported file, or its address")
@@ -279,6 +326,47 @@ def add_snap_command(commands):
     )
 
 
+def add_name_commands(commands):
+    command = add_command(
+        commands,
+        "id",
+        print_id,
+        "Print the ID of an image",
+        "If it is the same on two computers, they have the same image. Building an image or saving "
+        "a VM makes a new ID, exporting and importing keeps it. All commands accept it as a name.",
+    )
+    command.add_argument("name", metavar="NAME", help="the image")
+
+    command = add_command(
+        commands,
+        "name",
+        name_image,
+        "Give an image another name",
+        "It keeps those it has, and takes no more space. If another image has the new name, it "
+        "is kept as the previous one, see undo.",
+    )
+    command.add_argument("name", metavar="IMAGE", help="the name or ID of the image")
+    command.add_argument("new_name", metavar="NEW_NAME", help="what to call it as well")
+
+    command = add_command(
+        commands,
+        "undo",
+        undo,
+        "Go back to the previous image of a name",
+        "Each name remembers the image that it had before. Repeat this to undo it.",
+    )
+    command.add_argument("name", metavar="NAME", help="the name")
+
+    command = add_command(
+        commands,
+        "rm",
+        remove,
+        "Delete an image",
+        "Also its previous one. If an image has another name or is in use, only this name goes.",
+    )
+    command.add_argument("name", metavar="NAME", help="the name to delete")
+
+
 def add_internal_commands(commands):
     """Without help, so that they are not listed: only fvm uses them."""
     command = commands.add_parser("receive")
@@ -290,7 +378,9 @@ def add_internal_commands(commands):
     command.set_defaults(function=keep)
     command.add_argument("image")
     command.add_argument("name")
-    for name, function in (("prepare", prepare), ("forget", forget)):
+    command = commands.add_parser("convert")
+    command.set_defaults(function=lambda _options: None)  # main() does it for all commands
+    for name, function in (("prepare", prepare), ("forget", forget), ("hold", hold)):
         command = commands.add_parser(name)
         command.set_defaults(function=function)
         command.add_argument("name")
@@ -306,26 +396,19 @@ def parse_arguments():
     add_build_command(commands)
     add_export_and_import_commands(commands)
     add_snap_command(commands)
+    add_name_commands(commands)
     add_internal_commands(commands)
     add_command(commands, "ls", list_images, "List the images")
-    add_command(
+    command = add_command(
         commands,
         "clean",
         clean,
         "Delete downloaded base images",
         "They are only needed to build an image from the same base again. Images stay.",
     )
-    command = add_command(
-        commands,
-        "id",
-        print_id,
-        "Print the ID of an image",
-        "If it is the same on two computers, they have the same image. Building an image or saving "
-        "a VM makes a new ID, exporting and importing keeps it.",
+    command.add_argument(
+        "--previous", action="store_true", help="also delete the previous image of each name"
     )
-    command.add_argument("name", metavar="NAME", help="the image")
-    command = add_command(commands, "rm", remove, "Delete an image")
-    command.add_argument("name", metavar="NAME", help="the image to delete")
     return parser.parse_args()
 
 
@@ -335,6 +418,7 @@ def main():
     # So that everything is cleaned up, like after Ctrl-C
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
     try:
+        convert_named_files()
         options.function(options)
     except KeyboardInterrupt:
         sys.exit(128 + signal.SIGINT)

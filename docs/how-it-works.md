@@ -76,6 +76,10 @@ that disk. It only works with
 That is why only images are shared, and each computer makes its own snapshots. `fvm` notices when a snapshot no longer fits,
 for example after an update, and makes it again.
 
+Images are stored under their ID, and a name is a small file with the ID of its current and its previous image. Whoever uses an image has a
+lock on one of its files, which Linux removes when the process ends, however that happens. So each command that changes a
+name can delete what nobody needs, without a program in the background that keeps count.
+
 ## Why copies of a VM do not get in each other's way
 
 All VMs started from one snapshot begin with the same memory, including the state of the random number generator. Without

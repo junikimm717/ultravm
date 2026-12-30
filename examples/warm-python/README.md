@@ -20,7 +20,7 @@ You need `/dev/kvm`, `passt` and `debugfs` and `e2fsck` (from e2fsprogs). Run th
 
     make
     build/fvm image build test images/test
-    examples/warm-python/make-snapshot.sh ~/.local/share/fvm/images/test.ext4 build/warm
+    examples/warm-python/make-snapshot.sh ~/.local/share/fvm/images/$(build/fvm image id test).ext4 build/warm
     build/fastvm -r build/warm.snap
 
 The second command makes a small Debian image from [images/test](../../images/test/recipe). The third one copies the disk

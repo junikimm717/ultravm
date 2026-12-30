@@ -20,7 +20,7 @@ import (
 	"syscall"
 )
 
-const setupUsage = `usage: ultravm setup [--replace] MACHINES IMAGE
+const setupUsage = `usage: ultravm setup MACHINES IMAGE
 
 Prepares machines for ultravm run --on, such as a,user@b. Needs ssh without a password. Installs our
 version of fvm in ~/.local there, copies the image, and starts a VM to see that it works. Does only
@@ -42,7 +42,6 @@ type exportedImage struct {
 // setup is what all machines have in common.
 type setup struct {
 	image, imageID string
-	replace        bool
 	fvm            string
 	checksum       string // of our installation
 	version        string
@@ -55,8 +54,6 @@ type setup struct {
 func setupCommand(arguments []string) (int, error) {
 	flags := newFlags("setup", setupUsage)
 	s := &setup{}
-	flags.BoolVar(&s.replace, "replace", false, "if a machine has another image of that name, "+
-		"replace it")
 	if err := flags.Parse(arguments); err != nil {
 		return ultravmFailed, err
 	}
@@ -119,7 +116,7 @@ func (s *setup) lookAtOurs(ctx context.Context, work string) error {
 	s.export = sync.OnceValues(func() (exportedImage, error) {
 		s.say("packing the image " + s.image)
 		path := filepath.Join(work, "image")
-		output, err := s.callFVM(ctx, "image", "export", s.image, path)
+		output, err := s.callFVM(ctx, "image", "export", s.imageID, path)
 		sha256, _, _ := strings.Cut(output, " ")
 		return exportedImage{path, sha256}, err
 	})
@@ -211,14 +208,26 @@ func (s *setup) bringRelease(ctx context.Context, machine string) error {
 }
 
 func (s *setup) bringImage(ctx context.Context, machine string) error {
-	theirs, err := callSetupScript(ctx, machine, nil, "print_image_id", s.image)
-	if err != nil || theirs == s.imageID {
+	before, err := callSetupScript(ctx, machine, nil, "print_image_id", s.image)
+	if err != nil || before == s.imageID {
 		return err
 	}
-	if theirs != "" && !s.replace {
-		return fmt.Errorf("it has another image named %s. To replace that one: "+
-			"ultravm setup --replace %s %s", s.image, machine, s.image)
+	// It may be there without this name, such as after "fvm image undo"
+	named, err := callSetupScript(ctx, machine, nil, "name_image", s.imageID, s.image)
+	if err == nil && named == "" {
+		err = s.copyImage(ctx, machine)
 	}
+	if err != nil {
+		return fmt.Errorf("cannot copy the image: %w", err)
+	}
+	if before != "" {
+		s.say(fmt.Sprintf("%s: %s now means %s, as here. To go back to %s, run there: "+
+			"fvm image undo %s", machine, s.image, s.imageID, printable(before, 20), s.image))
+	}
+	return nil
+}
+
+func (s *setup) copyImage(ctx context.Context, machine string) error {
 	image, err := s.export()
 	if err != nil {
 		return err
@@ -234,10 +243,7 @@ func (s *setup) bringImage(ctx context.Context, machine string) error {
 	}
 	s.say(fmt.Sprintf("%s: copying the image %s, %d MB", machine, s.image, info.Size()/1e6))
 	_, err = callSetupScript(ctx, machine, file, "import_image", s.image, image.sha256)
-	if err != nil {
-		return fmt.Errorf("cannot copy the image: %w", err)
-	}
-	return nil
+	return err
 }
 
 func callSetupScript(ctx context.Context, machine string, input io.Reader,

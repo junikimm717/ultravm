@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Finds the snapshot of a named image, and has fvm-image make it again when it is out of date.
+// Finds the snapshot of an image, and has fvm-image make it again when it is out of date.
+//
+// Images are called by an ID. The file names/NAME says which one a name means: its first word. Who
+// uses an image has a lock on its recipe, or else it is deleted once it has no name any more. See
+// image_store.py, which does the rest.
 //
 // An image is a disk, which works on any machine, and a snapshot of a VM that has booted from it.
 // The snapshot only works with the build of fvm and the CPU model that it was made with, and with
@@ -13,6 +17,7 @@
 #include <limits.h>
 #include <stdbool.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -21,6 +26,10 @@
 #include "home.h"
 
 #define KEY_SIZE (PATH_MAX + 256)
+#define ID_LENGTH 12
+#define FIRST_LOCK_FD 10 // leaves the low numbers to those that the VM expects certain files at
+
+static int image_lock = -1;
 
 void path_next_to_fvm(char *path, size_t size, const char *program)
 {
@@ -117,18 +126,81 @@ static struct image_files *find_files(const char *directory, const char *name)
 	return &files;
 }
 
+static bool is_id(const char *text)
+{
+	return strlen(text) == ID_LENGTH && strspn(text, "0123456789abcdef") == ID_LENGTH;
+}
+
+static bool read_name(const char *name, char *id)
+{
+	char path[PATH_MAX];
+	snprintf(path, sizeof(path), "%s/names/%s", fvm_home(), name);
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return false;
+	ssize_t length = read(fd, id, ID_LENGTH);
+	close(fd);
+	id[ID_LENGTH] = '\0';
+	return length == ID_LENGTH && is_id(id);
+}
+
+// Returns false if there is no such name or ID.
+static bool look_up(const char *name, char *id)
+{
+	if (is_id(name)) {
+		memcpy(id, name, ID_LENGTH + 1);
+		return true;
+	}
+	// Earlier versions of fvm had the name in the names of the files. This comes first, because
+	// somebody else may be converting them right now, and we have to wait for that.
+	char *convert[] = {"", "convert", NULL};
+	if (!access(find_files(IMAGE_DIRECTORY, name)->disk, F_OK) && !call_image_tool(convert))
+		return false;
+	return read_name(name, id);
+}
+
+// Returns false if the image has been deleted.
+static bool hold_image(const char *id)
+{
+	char path[PATH_MAX];
+	if (image_lock >= 0)
+		close(image_lock);
+	snprintf(path, sizeof(path), "%s/" IMAGE_DIRECTORY "/%s.recipe", fvm_home(), id);
+	int low = open(path, O_RDONLY | O_CLOEXEC);
+	image_lock = low < 0 ? -1 : fcntl(low, F_DUPFD_CLOEXEC, FIRST_LOCK_FD);
+	if (image_lock < 0)
+		return false;
+	close(low);
+	return !flock(image_lock, LOCK_SH) && !access(find_files(IMAGE_DIRECTORY, id)->disk, F_OK);
+}
+
+int image_lock_fd(void)
+{
+	return image_lock;
+}
+
 const char *find_snapshot(const char *name_or_file)
 {
 	if (is_snapshot_file(name_or_file))
 		return name_or_file;
-	const struct image_files *files = find_files(IMAGE_DIRECTORY, name_or_file);
+	char id[ID_LENGTH + 1], previous_id[ID_LENGTH + 1] = "";
 	char *make[] = {"", "snap", "--if-needed", (char *)name_or_file, NULL};
-	if (access(files->disk, F_OK))
-		die("no image named %s in %s (to see all: fvm image ls)", name_or_file, fvm_home());
-	if (!is_up_to_date(files->snapshot, files->key, files->disk) && !call_image_tool(make))
-		die("could not prepare the image %s (to try again: fvm image snap %s)",
-		    name_or_file, name_or_file);
-	return files->snapshot;
+	// Again if the name got another image in the meantime
+	while (look_up(name_or_file, id) && strcmp(id, previous_id)) {
+		memcpy(previous_id, id, sizeof(id));
+		if (!hold_image(id))
+			continue;
+		const struct image_files *files = find_files(IMAGE_DIRECTORY, id);
+		if (is_up_to_date(files->snapshot, files->key, files->disk))
+			return files->snapshot;
+		if (!call_image_tool(make))
+			die("could not prepare the image %s (to try again: fvm image snap %s)",
+			    name_or_file, name_or_file);
+		files = find_files(IMAGE_DIRECTORY, id);
+		if (is_up_to_date(files->snapshot, files->key, files->disk))
+			return files->snapshot;
+	}
+	die("no image named %s in %s (to see all: fvm image ls)", name_or_file, fvm_home());
 }
 
 const char *find_kept_snapshot(const char *vm_name)

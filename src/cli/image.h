@@ -10,9 +10,13 @@
 #define IMAGE_DIRECTORY "images"
 #define VM_DIRECTORY "vms"
 
-// Returns the snapshot file for an image name, after making it if necessary. The path of a snapshot
-// file is returned as it is.
+// Returns the snapshot file for the name or ID of an image, after making it if necessary. The path
+// of a snapshot file is returned as it is.
 const char *find_snapshot(const char *name_or_file);
+
+// After find_snapshot(): a file descriptor. The image is not deleted until every copy of it is
+// closed, so the VM has to have one. -1 if it was the path of a file.
+int image_lock_fd(void);
 
 // The same for a VM that keeps its disk, see kept.h.
 const char *find_kept_snapshot(const char *vm_name);

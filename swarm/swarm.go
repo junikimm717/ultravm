@@ -33,6 +33,7 @@ type swarm struct {
 	directory string // with the results
 
 	Image       string   `json:"image"`
+	ImageID     string   `json:"image_id,omitempty"` // which one the name meant at the start
 	Command     []string `json:"command"`
 	Inputs      []string `json:"inputs"` // one for each job
 	WorkingDir  string   `json:"working_directory"`

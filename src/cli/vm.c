@@ -38,6 +38,7 @@
 #define CHANNEL_FD 3
 #define PLACE_FD 4
 #define DIRECT_FD 5
+#define IMAGE_FD 6
 
 // From here on, file descriptors are not in the way of those
 #define FIRST_FREE_FD 10
@@ -132,9 +133,10 @@ struct vm_files {
 	int channel; // a socket, connected to the only client. The VM ends when that leaves
 	int direct;  // a listening socket. The VM then stays
 	int place;
+	int image; // see image_lock_fd()
 };
 
-// list needs room for 22 pointers. The last one is NULL.
+// list needs room for 24 pointers. The last one is NULL.
 static void list_arguments(char **list, const char *snapshot, const struct vm_files *vm_files,
 			   const struct vm_options *options)
 {
@@ -152,6 +154,7 @@ static void list_arguments(char **list, const char *snapshot, const struct vm_fi
 	    {"-q", options->write_budget},
 	    {"-W", options->record_ms},
 	    {"-l", vm_files->place >= 0 ? "4" : NULL},
+	    {"-l", vm_files->image >= 0 ? "6" : NULL},
 	    {"-S", sandbox && *sandbox ? sandbox : NULL},
 	};
 	*list++ = "fastvm";
@@ -184,6 +187,8 @@ static void redirect_files(posix_spawn_file_actions_t *files, const struct vm_fi
 		posix_spawn_file_actions_adddup2(files, vm_files->place, PLACE_FD);
 	if (vm_files->direct >= 0)
 		posix_spawn_file_actions_adddup2(files, vm_files->direct, DIRECT_FD);
+	if (vm_files->image >= 0)
+		posix_spawn_file_actions_adddup2(files, vm_files->image, IMAGE_FD);
 }
 
 // How much memory the VM may use at most, in MiB. What it writes to its disk is kept in memory,
@@ -207,7 +212,7 @@ static struct vm start_vm(const char *snapshot, const struct vm_options *options
 			  const struct vm_files *vm_files, bool in_background)
 {
 	char program[PATH_MAX + 16];
-	char *arguments[22];
+	char *arguments[24];
 	find_hypervisor(program, sizeof(program));
 	list_arguments(arguments, snapshot, vm_files, options);
 
@@ -245,7 +250,12 @@ struct vm start_private_vm(const char *snapshot, const struct vm_options *option
 	int ends[2];
 	if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends))
 		die("cannot make a socket: %s", strerror(errno));
-	const struct vm_files vm_files = {.channel = ends[1], .direct = -1, .place = place};
+	const struct vm_files vm_files = {
+	    .channel = ends[1],
+	    .direct = -1,
+	    .place = place,
+	    .image = image_lock_fd(),
+	};
 	struct vm vm = start_vm(snapshot, options, &vm_files, false);
 	close(ends[1]);
 	*channel = ends[0];
@@ -284,6 +294,7 @@ struct vm start_named_vm(const char *snapshot, const struct vm_options *options,
 	    .channel = -1,
 	    .direct = listen_for_clients(name),
 	    .place = place,
+	    .image = options->own_disk ? -1 : image_lock_fd(),
 	};
 	char *full_path = realpath(snapshot, NULL);
 	write_vm_file(name, "from", full_path ? full_path : snapshot);

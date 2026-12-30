@@ -30,6 +30,7 @@ import parallel  # noqa: E402, F401 - adds its checks
 import refused  # noqa: E402, F401 - adds its checks
 import save  # noqa: E402, F401 - adds its checks
 import terminal  # noqa: E402, F401 - adds its checks
+import versions  # noqa: E402, F401 - adds its checks
 from harness import (  # noqa: E402
     CHECKS,
     GUESTS,
@@ -320,7 +321,7 @@ def check_what_a_start_needs_is_requested(test):
         return any("working set requested" in line for line in console(command, timeout=20))
 
     try:
-        subprocess.run(["cp", "--sparse=always", test.images / "test.snap", snapshot], check=True)
+        subprocess.run(["cp", "--sparse=always", test.image_file("snap"), snapshot], check=True)
         is_requested()  # records anew, so that nobody writes to the file any more after this
         with open(snapshot) as file:
             os.fsync(file.fileno())
@@ -334,7 +335,7 @@ def check_what_a_start_needs_is_requested(test):
 
 @check("a snapshot that no longer fits is made again, once", alone=True)
 def check_a_snapshot_that_no_longer_fits_is_made(test):
-    (test.images / "test.key").write_text("stale\n")
+    test.image_file("key").write_text("stale\n")
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         done = list(pool.map(lambda _: succeeded(test.run("echo", "ok")), range(4)))
     expect([one.stdout for one in done], ["ok"] * 4)

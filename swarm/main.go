@@ -126,7 +126,8 @@ func runCommand(arguments []string) (int, error) {
 	if err := s.fillIn(count, each, os.Stdin); err != nil {
 		return ultravmFailed, err
 	}
-	fvm, err := s.findWorkingFVM() // before there is a directory that nobody needs
+	fvm, image, err := s.prepareImage() // before there is a directory that nobody needs
+	defer image.release()
 	if err == nil {
 		err = s.create()
 	}
@@ -154,10 +155,11 @@ func resumeCommand(arguments []string) (int, error) {
 	if *on != "" {
 		s.Machines = strings.Split(*on, ",")
 	}
-	fvm, err := s.findWorkingFVM()
-	if err == nil {
-		err = s.checkMachines()
+	if err := s.checkMachines(); err != nil {
+		return ultravmFailed, err
 	}
+	fvm, image, err := s.prepareImage()
+	defer image.release()
 	if err != nil {
 		return ultravmFailed, err
 	}

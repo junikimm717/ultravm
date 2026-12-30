@@ -61,7 +61,8 @@ def check_an_image_from_a_tag(test):
     done = succeeded(fvm("run", "-w", "/root", "tools", "--", "cat", "copied", cwd=below))
     expect(done.stdout, "from the project\n0\n")
     expect(succeeded(fvm("run", "tools", "--", "ls", "/fastvm")).stdout, "agent\ninit\n")
-    pinned = (directory / ".fvm/images/tools.recipe").read_text().splitlines()[0]
+    (recipe,) = (directory / ".fvm/images").glob("*.recipe")
+    pinned = recipe.read_text().splitlines()[0]
     expect(pinned in built.stderr, True, f"whether {pinned!r} was recommended")
 
     # The copy of a project in a VM needs neither its images nor our secret.

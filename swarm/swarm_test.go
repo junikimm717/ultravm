@@ -53,7 +53,7 @@ func prepare() error {
 		return err
 	}
 	os.Setenv("XDG_CONFIG_HOME", settings)
-	if _, err := os.Stat(filepath.Join(os.Getenv("FVM_HOME"), "images/test.ext4")); err == nil {
+	if exec.Command("fvm", "image", "id", "test").Run() == nil {
 		return nil
 	}
 	build := exec.Command("fvm", "image", "build", "test", filepath.Join(repository, "images/test"))

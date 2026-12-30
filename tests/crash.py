@@ -133,9 +133,10 @@ def main():
     parser.add_argument("--seconds", type=float, default=30)
     options = parser.parse_args()
     os.environ["PATH"] += ":/usr/sbin:/sbin"
-    image = ROOT / "build/test-home/images/test.ext4"
-    if not image.exists() or not shutil.which("e2fsck"):
+    home = ROOT / "build/test-home"
+    if not (home / "names/test").exists() or not shutil.which("e2fsck"):
         sys.exit("needs e2fsck, and the test image, which 'make test' builds")
+    image = home / f"images/{(home / 'names/test').read_text().split()[0]}.ext4"
     with (
         tempfile.TemporaryDirectory(dir=ROOT / "build") as scratch,
         concurrent.futures.ThreadPoolExecutor(WORKERS) as pool,

@@ -3,18 +3,17 @@
 
 import contextlib
 import ctypes
-import fcntl
 import os
 import re
-import secrets
 import signal
 import socket
 import subprocess
 import sys
 import threading
 
-from image_common import IMAGES, PROGRAMS, die, persist, run, say, work_directory
+from image_common import PROGRAMS, die, persist, run, say, work_directory
 from image_download import write_small_initramfs
+from image_store import read_recipe
 
 KERNEL_OPTIONS = "console=ttyS0 quiet reboot=t panic=-1"
 DISK_KERNEL_OPTIONS = KERNEL_OPTIONS + " root=/dev/vda rw init=/fastvm/init"
@@ -91,77 +90,6 @@ def run_vm(arguments, report=None, keep_open=(), time_limit=None):
     return result
 
 
-# ---- Images and recipes
-
-
-class Image:
-    """The files of one image, see the top of fvm-image. Those in VMS belong to a single VM."""
-
-    def __init__(self, name, directory=IMAGES):
-        if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,60}", name):
-            die(f"{name!r} cannot be the name of an image: use letters, digits and _ . -")
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.name = name
-        self.is_shared = directory == IMAGES
-        self.disk = directory / f"{name}.ext4"
-        self.snapshot = directory / f"{name}.snap"
-        self.key = directory / f"{name}.key"
-        self.recipe = directory / f"{name}.recipe"
-        self.lock = directory / f"{name}.lock"
-
-    def must_exist(self):
-        if not self.disk.exists():
-            kind, command = ("image", "fvm image ls") if self.is_shared else ("VM", "fvm ls")
-            die(f"there is no {kind} named {self.name} (to see all: {command})")
-
-    def remove_snapshot(self):
-        # The key first: whoever finds it uses the snapshot, and otherwise waits for the lock
-        self.key.unlink(missing_ok=True)
-        self.snapshot.unlink(missing_ok=True)
-
-    @contextlib.contextmanager
-    def locked(self):
-        """While the block runs, nobody else changes the image. Others wait here."""
-        with open(self.lock, "w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            yield
-
-    def replace(self, new_disk, new_recipe):
-        """VMs that are running keep the old disk: it exists until the last one has ended."""
-        with self.locked():
-            self.remove_snapshot()
-            os.replace(new_disk, self.disk)
-            os.replace(new_recipe, self.recipe)
-
-
-def read_recipe(path):
-    recipe = {"size": "8G", "memory": "4096", "cpus": "4"}
-    for line in path.read_text().splitlines():
-        line = line.split("#")[0].strip()
-        if line:
-            key, _, value = line.partition("=")
-            recipe[key.strip()] = value.strip()
-    if not re.fullmatch(r"\d+[MG]", recipe["size"]):
-        die(f"{path}: size must be a number followed by M or G, such as 8G")
-    if not recipe["memory"].isdigit():
-        die(f"{path}: memory must be a number of MiB, such as 4096")
-    if not recipe["cpus"].isdigit():
-        die(f"{path}: cpus must be a number, such as 4")
-    return recipe
-
-
-def recipe_without_base(path, origin):
-    """For a disk that this recipe does not lead to: only how much memory and how many CPUs."""
-    text = re.sub(r"(?m)^\s*(base|id)\s*=.*\n?", "", path.read_text())
-    return f"{origin}\n{text}"
-
-
-def with_new_id(recipe):
-    """Images with the same ID have the same content, because exporting and importing keeps it."""
-    text = re.sub(r"(?m)^\s*id\s*=.*\n?", "", recipe).rstrip("\n")
-    return f"{text}\nid = {secrets.token_hex(16)}\n"
-
-
 # ---- Making snapshots
 
 
@@ -219,7 +147,6 @@ def make_snapshot(image, even_if_current=False):
     # Several VMs may be started at once and all find the snapshot out of date. The first one
     # makes it, and the others wait for the lock and then find it done.
     with image.locked():
-        image.must_exist()
         if has_current_snapshot(image) and not even_if_current:
             return
         say(f"preparing {image.name} for {'this machine' if image.is_shared else 'its next start'}")

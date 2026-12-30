@@ -94,13 +94,52 @@ func TestSetup(t *testing.T) {
 		"nobody: NOT READY: test: connection refused", "ssh nobody true")
 	s.expectNothingCopied(output)
 
-	// Somebody has made another image there, which must not get lost by accident
-	recipe := filepath.Join(s.homes, "b/.local/share/fvm/images/test.recipe")
-	mustRun(t, "sed", "-i", "s/^id = .*/id = another/", recipe)
-	s.expect(someDidNot, both, "a: ready", "b: NOT READY: it has another image", "--replace")
-	s.expect(allSucceeded, []string{"--replace", "a,b", "test"}, "b: copying the image",
-		"b: ready")
-	s.expectNothingCopied(s.expect(allSucceeded, both))
+	s.checkOtherVersions(both)
+}
+
+// Somebody has made another image there, which must neither be used nor get lost.
+func (s *setupTest) checkOtherVersions(both []string) {
+	home := filepath.Join(s.homes, "b/.local/share/fvm")
+	ours := strings.TrimSpace(readFile(s.t, filepath.Join(home, "names/test")))
+	const other = "0123456789ab"
+	for _, extension := range []string{".ext4", ".recipe"} {
+		mustRun(s.t, "cp", "--sparse=always", filepath.Join(home, "images", ours+extension),
+			filepath.Join(home, "images", other+extension))
+	}
+	mustRun(s.t, "sed", "-i", "s/^id = .*/id = "+other+"/",
+		filepath.Join(home, "images", other+".recipe"))
+	name := filepath.Join(home, "names/test")
+	if err := os.WriteFile(name, []byte(other+"\n"), 0o600); err != nil {
+		s.t.Fatal(err)
+	}
+
+	// Nothing says that ours is still there, but it is
+	output := s.expect(allSucceeded, both, "b: test now means "+ours, "undo test", "b: ready")
+	s.expectNothingCopied(output)
+	expectContent(s.t, ours+" "+other, name)
+
+	mustRun(s.t, "rm", "-f", filepath.Join(home, "images", ours+".ext4"))
+	if err := os.WriteFile(name, []byte(other+"\n"), 0o600); err != nil {
+		s.t.Fatal(err)
+	}
+	results := filepath.Join(s.t.TempDir(), "results")
+	run := exec.Command(s.ultravm, "run", "--on", "b", "--count", "1", "--results", results, "test",
+		"--", "true")
+	text, err := run.CombinedOutput()
+	if err == nil || !strings.Contains(string(text), "there is no image with the ID "+ours) {
+		s.t.Errorf("a machine with another image: %v, %s", err, text)
+	}
+	s.expect(allSucceeded, both, "b: copying the image", "b: test now means "+ours)
+	expectContent(s.t, ours+" "+other, name)
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(text)
 }
 
 func TestSetupLeavesRunningSwarmsAlone(t *testing.T) {
