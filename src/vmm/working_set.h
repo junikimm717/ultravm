@@ -29,5 +29,8 @@ void working_set_map(void);
 // Prepare to record, after the RAM was mapped.
 void training_prepare(void);
 
-// After duration_ms, record which pages this clone has used, and exit.
+// Record which pages this clone has used until now, and exit.
+__attribute__((noreturn)) void training_finish(void);
+
+// Does that after duration_ms, unless the client on the byte channel has left before.
 void *training_thread(void *unused);

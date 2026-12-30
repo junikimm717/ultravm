@@ -37,9 +37,10 @@ def project(test, name):
     return directory, fvm
 
 
-def write_recipe(directory, setup=None, base=BASE):
+def write_recipe(directory, setup=None, base=BASE, typical="true"):
     directory.mkdir()
-    (directory / "recipe").write_text(f"base = {base}\nsize = 1G\nmemory = 256\ncpus = 1\n")
+    text = f"base = {base}\nsize = 1G\nmemory = 256\ncpus = 1\ntypical = {typical}\n"
+    (directory / "recipe").write_text(text)
     if setup:
         (directory / "setup.sh").write_text(setup)
 
@@ -52,10 +53,13 @@ def unfinished(directory):
 def check_an_image_from_a_tag(test):
     directory, fvm = project(test, "project")
     write_recipe(
-        directory / "vm", "cp list.txt /root/copied\nid -u >> /root/copied\nprintf 'no end of line'"
+        directory / "vm",
+        "cp list.txt /root/copied\nid -u >> /root/copied\nprintf 'no end of line'",
+        typical="grep project /root/copied",
     )
     (directory / "vm/list.txt").write_text("from the project\n")
     built = succeeded(fvm("image", "build", "tools", "vm"))
+    expect("typical command" in built.stderr, False, "whether the typical command has failed")
     below = directory / "vm"
     expect(fvm("run", "tools", "--", "cat", "copied", cwd=below).returncode, 1, "without -w")
     done = succeeded(fvm("run", "-w", "/root", "tools", "--", "cat", "copied", cwd=below))
@@ -77,8 +81,9 @@ def check_an_image_from_a_tag(test):
 @check("an image without setup.sh, and names that do not exist")
 def check_an_image_without_setup(test):
     directory, fvm = project(test, "plain")
-    write_recipe(directory / "vm")
-    succeeded(fvm("image", "build", "plain", "vm"))
+    write_recipe(directory / "vm", typical="exit 7")
+    built = succeeded(fvm("image", "build", "plain", "vm"))
+    expect("failed with exit status 7: exit 7" in built.stderr, True, "whether we are told")
     release = succeeded(fvm("run", "plain", "--", "cat", "/etc/alpine-release")).stdout
     expect(release.startswith("3.22."), True, f"version {release!r}")
     for number, base in enumerate(("alpine:no-such-tag", "no/such-image-of-fvm", "Not A Name")):

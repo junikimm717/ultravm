@@ -6,6 +6,7 @@
 #include "working_set.h"
 
 #include <fcntl.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <sys/mman.h>
@@ -14,6 +15,8 @@
 #define PAGES_PER_CHUNK (HUGE_PAGE_SIZE / PAGE_SIZE)
 // Linux allows 65530 for each process, unless the administrator has changed that
 #define MAX_AREAS 60000
+// Every copy of the VM gets these pages for itself, so a big program must not make it a big VM
+#define MAX_WRITTEN_PAGES (64ul << 20 >> 12)
 
 // Bits of an entry in /proc/self/pagemap
 #define PAGEMAP_PRESENT (1ull << 63)
@@ -62,7 +65,7 @@ static void record_page(struct snapshot_header *header, uint32_t page, bool is_w
 static uint64_t record_used_pages(struct snapshot_header *header)
 {
 	static uint64_t entries[PAGES_PER_CHUNK];
-	uint64_t used = 0;
+	uint64_t used = 0, written = 0;
 	uint64_t page_count = guest_memory.size / PAGE_SIZE;
 	uint64_t first_host_page = (uintptr_t)guest_memory.base / PAGE_SIZE;
 	for (uint64_t start = 0; start < page_count; start += PAGES_PER_CHUNK) {
@@ -75,20 +78,25 @@ static uint64_t record_used_pages(struct snapshot_header *header)
 		    sizeof(entries))
 			break;
 		for (uint64_t i = 0; i < PAGES_PER_CHUNK && start + i < page_count; i++) {
-			if (!(entries[i] & PAGEMAP_PRESENT))
+			bool is_written = !(entries[i] & PAGEMAP_IS_FILE);
+			if (!(entries[i] & PAGEMAP_PRESENT) ||
+			    (is_written && written == MAX_WRITTEN_PAGES))
 				continue;
-			record_page(header, start + i, !(entries[i] & PAGEMAP_IS_FILE));
+			record_page(header, start + i, is_written);
+			written += is_written;
 			used++;
 		}
 	}
 	return used;
 }
 
-void *training_thread(void *unused)
+void training_finish(void)
 {
-	(void)unused;
+	static atomic_flag finishing = ATOMIC_FLAG_INIT;
+	if (atomic_flag_test_and_set(&finishing))
+		for (;;)
+			pause();
 	struct snapshot_header *header = snapshot.header;
-	usleep(training.duration_ms * 1000);
 	header->page_run_count = 0;
 	uint64_t used = record_used_pages(header);
 	size_t size = offsetof(struct snapshot_header, page_runs[header->page_run_count]) -
@@ -98,4 +106,11 @@ void *training_thread(void *unused)
 	fprintf(stderr, "fastvm: working set recorded, %lu pages in %u runs\n", used,
 		header->page_run_count);
 	vm_exit(0);
+}
+
+void *training_thread(void *unused)
+{
+	(void)unused;
+	usleep(training.duration_ms * 1000);
+	training_finish();
 }

@@ -8,10 +8,11 @@ An image is described by a directory with up to three files. Only `recipe` is re
 
 `recipe` says what to start from and how big the VM is:
 
-    base   = debian:12  # or python:3.13, ghcr.io/..., as for docker
-    size   = 4G         # disk, default 8G. Takes only the space that is used
-    memory = 2048       # MiB, default 4096
-    cpus   = 2          # default 4
+    base    = debian:12  # or python:3.13, ghcr.io/..., as for docker
+    size    = 4G         # disk, default 8G. Takes only the space that is used
+    memory  = 2048       # MiB, default 4096
+    cpus    = 2          # default 4
+    typical = python3 -c 'import numpy'   # what its VMs often run first
 
 The base is a container image from any registry that allows downloads without login. It needs a shell and the
 usual basic commands, such as `mount`, `cp` and `tar`. Debian and Alpine are tested.
@@ -29,6 +30,11 @@ copied, and the packages that you install could read it.
 start faster:
 
     python3 -c 'import numpy'
+
+`typical` is optional, too. `fvm` runs this command once in a copy of the finished image, together with a shell, and records which
+memory it uses in its first second. Every VM then loads that at once, before it runs. Use it if most VMs of an image begin in the same way,
+for example by starting Python with certain modules. [In one case](performance.md#loading-memory-at-once), this took 58 instead of 74 ms. But every VM
+then needs more memory, and other commands start a little later. The changes that the command makes are lost.
 
 ## Start services at boot
 

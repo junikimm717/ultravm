@@ -6,6 +6,7 @@
 #include "virtio_console.h"
 #include "util.h"
 #include "vm.h"
+#include "working_set.h"
 
 #include <errno.h>
 #include <poll.h>
@@ -58,6 +59,8 @@ void virtio_console_announce_client(bool connected)
 
 static void client_left(struct virtio_device *device)
 {
+	if (training.duration_ms)
+		training_finish();
 	if (byte_channel.listen_fd < 0)
 		vm_exit(0);
 	close(device->fd);

@@ -277,7 +277,8 @@ def add_build_command(commands):
         metavar="RECIPE_DIR",
         type=Path,
         help="directory with the file recipe (lines like KEY = VALUE; the keys are base, such "
-        "as debian:12, size, memory in MiB, and cpus), and optionally setup.sh (installs what "
+        "as debian:12, size, memory in MiB, cpus, and typical, a command that its VMs often run "
+        "first, to make that start faster), and optionally setup.sh (installs what "
         "the image needs; runs in a copy of this directory, so it can use other files in it) and "
         "warm.sh (runs before the snapshot is taken, so that what it loads is in memory in every "
         "VM)",

@@ -79,9 +79,9 @@ A new VM has all of its memory mapped to the snapshot, but none of it loaded. If
 page of 4 KB that it uses for the first time, and waits until Linux has mapped or copied it. For `fvm run dev -- true`, that
 happens more than a thousand times, one after another, on a single core.
 
-But every VM of an image begins with nearly the same pages. So when `fvm` prepares an image, it starts a copy that runs a shell, and
-records which pages that reads, and which it writes (`fastvm -W`). For `dev`, these are 9 and 6 MB. Later VMs load them
-before the guest runs, with all threads that `fastvm` has anyway:
+But every VM of an image begins with nearly the same pages. So when `fvm` prepares an image, it starts a copy that runs a shell, and the
+[`typical`](images.md#write-a-recipe) command of the image if it has one, and records which pages these read, and which they write
+(`fastvm -W`). For `dev`, these are 9 and 6 MB. Later VMs load them before the guest runs, with all threads that `fastvm` has anyway:
 
 1. **Copy** the pages that will be written. On the laptop, this costs hardly any time: KVM makes `fastvm` wait for 1 to 2 ms after
    it has created a VM, and the copying happens during that.
@@ -99,6 +99,19 @@ This turns waiting into work for several cores, so it helps most where some are 
 | Desktop, on two cores: `bash -lc true` | 24.6 ms | **19.4 ms** |
 | Desktop, on two cores: `python3 -c 1` | 28.1 ms | 29.2 ms |
 | Memory of an idle VM, laptop | 4.5 MB | 8.3 MB |
+
+Recording a `typical` command as well is a trade. With `python3 -c 'import json, ssl, urllib.request'` for the `dev` image, on the laptop:
+
+| Medians | Only a shell | And `typical` |
+|---|---|---|
+| This command | 73.9 ms | **57.9 ms** |
+| ... 24 at a time | 8.5 ms each | **6.4 ms each** |
+| ... with the snapshot on disk | 186 ms | **91 ms** |
+| `true` | **8.4 ms** | 11.1 ms |
+| Memory of an idle VM | **8 MB** | 18 MB |
+
+So it is good for images whose VMs all do the same, and `dev` does not use it. On the desktop with two cores, this was only
+tried with `python3 -c 1`, which took 26 instead of 29 ms, while a shell took 22 instead of 19 ms.
 
 Copying needs Linux 5.14 or newer on the host, and mapping needs 6.11. Without them, VMs start as in the first column. This was only
 measured on AMD processors.
@@ -124,8 +137,28 @@ What we tried and did not keep:
 - **Copying all recorded pages**, also those that a VM only reads. Each VM then needed 27 MB, and 300 at once took longer.
 - **Copying from the very beginning**, while the VM is created. Both need the same lock in Linux, so they only waited for each
   other.
-- **Recording more**, such as everything that `warm.sh` runs: five times as much to read, and all commands but one were slower.
+- **Recording everything that `warm.sh` runs:** each VM then needed over 20 MB, and `true` took 11 to 15 instead of 9 ms. Loading only what
+  these programs read, and not what they write, cost no memory but helped little.
+- **Keeping programs out of the snapshot's memory**, as the virtual disk delivers up to 8 MB at a time, and not 4 KB. Alone, `node -e 1` took 113
+  instead of 128 ms. But the VMs no longer shared it: each needed 114 instead of 26 MB, and 24 at a time were slower.
 - **Reading the whole file, or storing it without compression:** no difference.
+
+## Once a program runs
+
+A program computes as fast in a VM as outside of it. To see that, it has to be the same program: Debian's Node.js 18 takes 45 ms to start,
+in a VM and directly on the laptop, while a newer one takes 18 ms.
+
+| Node.js 18, laptop, medians of two series | In a VM | Directly |
+|---|---|---|
+| `node -e 1`, not for the first time | 44 and 47 ms | 45 and 47 ms |
+| Adding numbers, 300 million times | 312 and 313 ms | 320 and 419 ms |
+| Creating two million objects | 275 and 294 ms | 247 and 255 ms |
+
+The first start of a program in a new VM is slower, because its memory has to be loaded: about 130 ms for `node -e 1`.
+
+The disk is no bottleneck either, as writes stay in memory. Unpacking 6000 small files took 40 to 60 ms, and 31 to 34 ms in a directory
+that is only in memory. `fsync` takes 0.17 ms, half as long as on the laptop's SSD. The option `noatime` of ext4, and other schedulers in the
+VM's kernel, made no difference that stood out from the noise. With `nobarrier`, `fsync` took 0.13 ms.
 
 ## How to measure without fooling yourself
 
@@ -136,6 +169,8 @@ What we tried and did not keep:
   1 ms on many systems, 4 ms on others. On the desktop, starts from a snapshot seemed to take 4.25, 7.8 or 11.8 ms and
   nothing in between: steps of 4 ms. This hid that one change made no difference and another one did harm.
 - **Compare medians of many runs**, and look at the spread. Ignore the first runs, when files are not in memory yet.
+- **Repeat the whole comparison**, not only the runs in it. For big programs such as gcc or Node.js, medians on the laptop differed by up to 40%
+  from one series to the next, and seemed to show gains that were none.
 - **Build again before believing a small gain.** The same source can differ by 0.5 ms from build to build.
 - **Say which computer.** Huge pages alone turn some improvements into losses.
 - **Measure to the point that matters:** the first output of a program in the VM, not the moment the hypervisor is ready.

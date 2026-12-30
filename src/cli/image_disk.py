@@ -20,6 +20,7 @@ DISK_KERNEL_OPTIONS = KERNEL_OPTIONS + " root=/dev/vda rw init=/fastvm/init"
 # What passt tells a VM by DHCP. The addresses are those in src/vmm/egress_filter.h.
 NETWORK_KERNEL_OPTION = "ip=10.0.2.15::10.0.2.2:255.255.255.0::eth0:off:169.254.1.1"
 BOOT_TIME_LIMIT = 600  # seconds, including services and warm.sh. The disk may be manipulated
+VM_ENDED = 125  # exit status of fvm, here because the time for recording was over
 PR_SET_PDEATHSIG = 1
 LIBC = ctypes.CDLL(None)
 
@@ -143,6 +144,14 @@ def copy_disk(disk, copy, *options):
     copy.chmod(0o600)
 
 
+def record_typical_start(image):
+    """Every VM then loads the memory that this needs at once. Without it they are only slower."""
+    command = read_recipe(image.recipe).get("typical", "true")
+    status = subprocess.run([PROGRAMS / "fvm", "record", image.snapshot, command]).returncode
+    if status not in (0, VM_ENDED):
+        say(f"the typical command in the recipe failed with exit status {status}: {command}")
+
+
 def make_snapshot(image, even_if_current=False):
     # Several VMs may be started at once and all find the snapshot out of date. The first one
     # makes it, and the others wait for the lock and then find it done.
@@ -162,8 +171,7 @@ def make_snapshot(image, even_if_current=False):
             image.disk.chmod(0o400)
         if not is_snapshot(image.snapshot):
             die("taking the snapshot failed; the messages above may say why")
-        # Only makes starts from a slow disk faster, so it does no harm if it fails.
-        subprocess.run([PROGRAMS / "fvm", "record", image.snapshot], check=False)
+        record_typical_start(image)
         # The key must not outlive a power failure that the others do not: the VM would mix the
         # state of its file system in the snapshot with another one on the disk.
         persist(image.disk)

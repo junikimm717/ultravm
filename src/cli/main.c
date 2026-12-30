@@ -6,6 +6,7 @@
 #include <limits.h>
 #include <signal.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "../agent/protocol.h"
@@ -30,7 +31,7 @@
 #define DEFAULT_WRITE_BUDGET "4096" // MiB
 #define NO_DISK_LIMIT "16777216"    // MiB. 16 TiB is as big as a file on ext4 can be
 #define START_TIME_LIMIT 10         // seconds until a new VM has to respond
-#define RECORDED_TIME "300"         // milliseconds of a VM's start, see record_start()
+#define RECORDED_TIME "1000"        // milliseconds of a VM's start at most, see record_start()
 #define LAST_MESSAGE_WAIT 300       // milliseconds for a VM that failed to say why
 
 struct subcommand {
@@ -369,29 +370,34 @@ static void ensure_standard_files(void)
 	close(fd);
 }
 
-// Starts a copy that runs what most commands need, for fastvm to record which part of the snapshot
-// that is. The VM then ends by itself.
-static void record_start(struct options *options, const char *snapshot)
+// Starts a copy that runs a shell, which most commands need, and then `command`. When that is done,
+// fastvm records which part of the snapshot was used. Returns the exit status of the command.
+static int record_start(struct options *options, const char *snapshot, const char *command)
 {
+	char script[4096];
+	if (snprintf(script, sizeof(script), "command -v bash >/dev/null && bash -lc true\n%s",
+		     command) >= (int)sizeof(script))
+		die("the command to record is too long");
 	int channel, nowhere = open("/dev/null", O_RDWR | O_CLOEXEC);
 	options->vm.record_ms = RECORDED_TIME;
-	options->command.arguments = (char *[]){
-	    "/bin/sh", "-c", "command -v bash >/dev/null && bash -lc true; exec sleep 60", NULL};
+	options->command.arguments = (char *[]){"/bin/sh", "-c", script, NULL};
 	options->command.input = options->command.output = options->command.errors = nowhere;
-	start_private_vm(snapshot, &options->vm, &channel);
-	run_in_guest(channel, &options->command);
+	struct vm vm = start_private_vm(snapshot, &options->vm, &channel);
+	int status = run_in_guest(channel, &options->command);
+	close(channel);
+	waitpid(vm.pid, NULL, 0); // it writes to the snapshot until then
+	return status;
 }
 
 // Commands that are not in the help, because only fvm-image needs them.
-static bool help_fvm_image(struct options *options, const char *command, char *file)
+static void help_fvm_image(struct options *options, int argc, char **argv)
 {
-	if (!strcmp(command, "key"))
-		print_snapshot_key(file);
-	else if (!strcmp(command, "record"))
-		record_start(options, file);
-	else
-		return false;
-	return true;
+	if (argc == 3 && !strcmp(argv[1], "key")) {
+		print_snapshot_key(argv[2]);
+		exit(0);
+	}
+	if (argc == 4 && !strcmp(argv[1], "record"))
+		exit(record_start(options, argv[2], argv[3]));
 }
 
 int main(int argc, char **argv)
@@ -419,8 +425,7 @@ int main(int argc, char **argv)
 			.output = STDOUT_FILENO,
 			.errors = STDERR_FILENO},
 	};
-	if (argc == 3 && help_fvm_image(&options, argv[1], argv[2]))
-		return 0;
+	help_fvm_image(&options, argc, argv);
 	const struct subcommand *subcommand = find_subcommand(argv[1]);
 	char **arguments = parse_options(&options, subcommand->name, subcommand->help, argc, argv);
 	int count = argc - (int)(arguments - argv);
