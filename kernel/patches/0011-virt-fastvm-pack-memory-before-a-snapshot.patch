@@ -1,0 +1,228 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fvm developers <fvm@localhost>
+Date: Wed, 30 Dec 2026 13:00:00 -0500
+Subject: [PATCH] virt: fastvm: pack memory before a snapshot
+
+VMs that are started from the same snapshot share its memory until they write
+to it. The allocator prefers small blocks, so new memory of a VM comes from the
+gaps between the files in its page cache. This spreads its writes over nearly
+all memory that is in use. The host has to copy pages there one by one, and
+cannot share the rest in huge pages.
+
+Before a snapshot, take the pages in these gaps away. New memory then comes
+from blocks that are completely free. A shrinker gives the pages back when
+memory gets short.
+
+Also clear free memory that was used before. Then such blocks are all zero,
+the hypervisor leaves them out of the snapshot, and the host provides fresh
+huge pages for them. This happens while all CPUs are stopped, when nobody can
+allocate or free anything. init_on_free=1 would not do: with it,
+deferred_init_finish() clears all memory in the background, which may go on in
+every VM that is started from the snapshot.
+
+Starting node in a new VM writes to 1500 instead of 3700 pages, in 36 instead
+of 68 blocks of 2 MB.
+---
+ drivers/virt/fastvm_snapshot.c | 152 ++++++++++
+ 1 file changed, 152 insertions(+)
+
+diff --git a/drivers/virt/fastvm_snapshot.c b/drivers/virt/fastvm_snapshot.c
+--- a/drivers/virt/fastvm_snapshot.c
++++ b/drivers/virt/fastvm_snapshot.c
+@@ -7,13 +7,18 @@
+  * has been reseeded with a secret unique to that VM, and the clock is right.
+  */
+ #include <linux/capability.h>
++#include <linux/gfp.h>
+ #include <linux/io.h>
+ #include <linux/kobject.h>
++#include <linux/mm.h>
+ #include <linux/module.h>
+ #include <linux/random.h>
++#include <linux/shrinker.h>
+ #include <linux/stop_machine.h>
++#include <linux/swap.h>
+ #include <linux/sysfs.h>
+ #include <linux/timekeeping.h>
++#include <linux/workqueue.h>
+ 
+ #define FASTVM_PORT_CTL		0x5e8	/* read: magic, write 1: take snapshot */
+ #define FASTVM_PORT_DATA	0x5ec	/* read: struct resume_info, by dword */
+@@ -28,6 +33,145 @@
+ static unsigned int generation;
+ 
+ /*
++ * VMs that are started from the snapshot share its memory, in huge pages where
++ * the host can do that. What they write to is copied, and no longer huge. So
++ * new memory should not come from the gaps between what is shared, but from
++ * blocks that are completely free. We take the gaps away before a snapshot, and
++ * give them back when memory gets short.
++ */
++static LIST_HEAD(gaps);
++static DEFINE_SPINLOCK(gaps_lock);
++static unsigned long gap_count;
++static struct shrinker *gap_shrinker;
++
++static unsigned long count_free_pages_in_gaps(struct zone *zone, int migratetype)
++{
++	unsigned long flags, count = 0;
++	int order;
++
++	spin_lock_irqsave(&zone->lock, flags);
++	for (order = 0; order < pageblock_order; order++)
++		count += list_count_nodes(&zone->free_area[order].free_list[migratetype])
++			 << order;
++	spin_unlock_irqrestore(&zone->lock, flags);
++	return count;
++}
++
++static struct page *take_page(gfp_t gfp)
++{
++	struct page *page = alloc_page(gfp | __GFP_NORETRY | __GFP_NOWARN);
++
++	if (!page)
++		return NULL;
++	clear_page(page_address(page));
++	spin_lock(&gaps_lock);
++	list_add(&page->lru, &gaps);
++	gap_count++;
++	spin_unlock(&gaps_lock);
++	return page;
++}
++
++/*
++ * The allocator hands out the smallest block that fits, so the gaps go first.
++ * We must not take more than there is in them: that would split the next big
++ * block, and make new gaps.
++ */
++static void take_gaps(gfp_t gfp, int migratetype)
++{
++	struct page *page = take_page(gfp);
++	unsigned long count;
++
++	if (!page)
++		return;
++	count = count_free_pages_in_gaps(page_zone(page), migratetype);
++	count = min(count, totalram_pages() / 64); /* there may be a lot of them */
++	while (count-- && take_page(gfp))
++		;
++}
++
++static unsigned long count_gaps(struct shrinker *shrinker,
++				struct shrink_control *control)
++{
++	return READ_ONCE(gap_count) ?: SHRINK_EMPTY;
++}
++
++static unsigned long give_gaps_back(struct shrinker *shrinker,
++				    struct shrink_control *control)
++{
++	struct page *page, *next;
++	unsigned long freed = 0;
++	LIST_HEAD(batch);
++
++	spin_lock(&gaps_lock);
++	list_for_each_entry_safe(page, next, &gaps, lru) {
++		if (freed == control->nr_to_scan)
++			break;
++		list_move(&page->lru, &batch);
++		freed++;
++	}
++	gap_count -= freed;
++	spin_unlock(&gaps_lock);
++	list_for_each_entry_safe(page, next, &batch, lru)
++		__free_page(page);
++	return freed ?: SHRINK_STOP;
++}
++
++static void clear_used_pages(struct page *block, int order)
++{
++	int i;
++
++	for (i = 0; i < 1 << order; i++) {
++		void *content = page_address(block + i);
++
++		if (memchr_inv(content, 0, PAGE_SIZE))
++			clear_page(content);
++	}
++}
++
++/*
++ * What is all zero does not become a part of the snapshot, so the host gives a
++ * VM fresh memory there. For that, clear what programs have left behind. All
++ * other CPUs are stopped, and none of them holds a lock, so nothing changes.
++ */
++static void clear_free_blocks(struct list_head *blocks, int order)
++{
++	struct page *page;
++
++	list_for_each_entry(page, blocks, buddy_list)
++		clear_used_pages(page, order);
++}
++
++static void clear_free_memory(void)
++{
++	struct zone *zone;
++	int order, type;
++
++	for_each_populated_zone(zone)
++		for (order = 0; order < NR_PAGE_ORDERS; order++)
++			for (type = 0; type < MIGRATE_TYPES; type++)
++				clear_free_blocks(&zone->free_area[order].free_list[type],
++						  order);
++}
++
++/* Every CPU keeps some free pages to itself. */
++static void drain_this_cpu(struct work_struct *unused)
++{
++	drain_local_pages(NULL);
++}
++
++static void take_all_gaps(void)
++{
++	if (!gap_shrinker)
++		return;
++	lru_add_drain_all();
++	schedule_on_each_cpu(drain_this_cpu);
++	take_gaps(GFP_HIGHUSER_MOVABLE, MIGRATE_MOVABLE);
++	take_gaps(GFP_KERNEL | __GFP_RECLAIMABLE, MIGRATE_RECLAIMABLE);
++	take_gaps(GFP_KERNEL, MIGRATE_UNMOVABLE);
++	schedule_on_each_cpu(drain_this_cpu); /* it got many at once for this */
++}
++
++/*
+  * All CPUs are here with interrupts off, so none of them can hold a lock we
+  * need, or hand out random numbers from the state that the clones share.
+  */
+@@ -36,6 +180,7 @@
+ 	struct resume_info *info = data;
+ 	int i;
+ 
++	clear_free_memory();
+ 	outl(1, FASTVM_PORT_CTL);
+ 	/* This may be a different VM now, much later. */
+ 	for (i = 0; i < sizeof(*info) / 4; i++)
+@@ -58,6 +203,7 @@
+ 		return -ENODEV;
+ 
+ 	mutex_lock(&snapshot_lock);
++	take_all_gaps();
+ 	ret = stop_machine(fastvm_snapshot_stopped, &info, NULL);
+ 	if (!ret) {
+ 		generation++;
+@@ -87,6 +233,12 @@
+ 
+ static int __init fastvm_snapshot_init(void)
+ {
++	gap_shrinker = shrinker_alloc(0, "fastvm-gaps");
++	if (gap_shrinker) {
++		gap_shrinker->count_objects = count_gaps;
++		gap_shrinker->scan_objects = give_gaps_back;
++		shrinker_register(gap_shrinker);
++	}
+ 	return sysfs_create_group(kernel_kobj, &fastvm_group);
+ }
+ late_initcall(fastvm_snapshot_init);
+-- 
+2.56.0
+

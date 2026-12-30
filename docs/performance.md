@@ -47,7 +47,7 @@ Most of it went into work that a VM does not need, or that was done in a slow wa
 | ~56 ms (laptop) | Setting up guest memory in pieces of 4 KB | Ask for huge pages; the host must allow them |
 
 Two smaller patches avoid needless work: number 4 stops a text search from measuring the whole text before it starts, and
-number 6 skips a debugging aid that fills freed memory with a pattern. Patch 8 is for snapshots, 9 and 10 are for [disks that grow](how-it-works.md#vms-that-keep-their-disk). All are in [`kernel/patches/`](../kernel/patches/).
+number 6 skips a debugging aid that fills freed memory with a pattern. Patches 8 and [11](#packing-memory-before-the-snapshot) are for snapshots, 9 and 10 are for [disks that grow](how-it-works.md#vms-that-keep-their-disk). All are in [`kernel/patches/`](../kernel/patches/).
 
 ## Starting from a snapshot
 
@@ -115,6 +115,28 @@ tried with `python3 -c 1`, which took 26 instead of 29 ms, while a shell took 22
 
 Copying needs Linux 5.14 or newer on the host, and mapping needs 6.11. Without them, VMs start as in the first column. This was only
 measured on AMD processors.
+
+### Packing memory before the snapshot
+
+VMs share the memory of the snapshot until they write to it. Linux prefers to hand out small pieces of free memory first, and those lie
+between the files that are to be shared. So a new VM wrote to pages all over its memory, and the host had to copy each.
+
+Just before the snapshot, our kernel now takes these small gaps away, and clears free memory that was used before (patch 11). New
+memory then comes from areas that are completely free, which the host provides at once, in pages of 2 MB where it can. Starting Node.js in a new
+VM of `dev` writes to 1500 instead of 3700 pages of the snapshot. This only happens when an image is prepared, which takes about a
+second longer. It never happens in running VMs. If a VM runs short of memory, its kernel gives the gaps back: a program could use
+3850 of 4096 MB, with and without packing.
+
+| `dev` image, medians | Without | With |
+|---|---|---|
+| Desktop, on two cores: `true` | 14.0 ms | **10.5 ms** |
+| Desktop: `bash -lc true` | 21.1 ms | **17.9 ms** |
+| Desktop: `python3 -c 1` | 29.9 ms | **25.9 ms** |
+| Laptop, 24 at a time: `python3 -c 1` | 3.1 ms each | **2.6 ms each** |
+| Laptop, 24 at a time: `node -e 1` | 13.7 ms each | **10.8 ms each** |
+| Size of the snapshot | 340 MB | 295 MB |
+
+For a single VM on the laptop, and for programs such as gcc or npm, there was no difference that stood out from the noise.
 
 ### When the files are not in memory
 

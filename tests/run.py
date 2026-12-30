@@ -324,6 +324,19 @@ def page_faults(test, snapshot):
     return [int(line.split()[-1]) for lines in clones for line in lines if "kvm.pf_taken" in line]
 
 
+@check("memory that was freed before a snapshot is not in it")
+def check_memory_that_was_freed_is_not_in(test):
+    snapshot = test.scratch / "leftovers.snap"
+    options = ["-p", 2, "-m", 512, "-s", snapshot]
+    console(test.boot_command("leftovers.sh", *options, disk=test.copy_disk()), timeout=30)
+    text = b"leftover\n" * 400
+    with open(snapshot, "rb") as file:
+        found = sum(part.count(text) for part in iter(lambda: file.read(1 << 20), b""))
+    # The kernel may keep some for itself, for the next time that somebody needs a page
+    if found > 40 * 256 / 50:
+        raise CheckFailed(f"{found} of {40 * 256} pages are still there")
+
+
 @check("the clock is right")
 def check_the_clock_is_right(test):
     error = int(test.output("date", "+%s")) - time.time()

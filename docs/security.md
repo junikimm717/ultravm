@@ -78,6 +78,27 @@ whole sandbox. Do not use that with untrusted code.
 
 `passt` runs outside of this sandbox, as your user, in one of its own.
 
+## Memory that VMs share
+
+All VMs of an image use the same copy of its snapshot in the host's memory. None of them can change what others see:
+
+- `fastvm` opens the snapshot only for reading, and maps it privately. When a VM writes to a page, the processor stops it, and the host's
+  Linux gives this VM a copy of its own.
+- Each VM is a process of its own. They do not know of each other, and there is no program that all of them talk to. What they have in
+  common is the host's Linux with KVM.
+
+What they can still learn about each other:
+
+- **Which shared memory others use.** Memory that is shared is also shared in the processor's caches. By measuring times, a hostile VM may find
+  out which code or data of the image another one has just used. It cannot read that VM's own data this way, but some cryptographic
+  programs give away their keys through what they use. `fvm` has no option to prevent this yet. If it matters to you, do not run VMs of
+  different people from the same image at the same time.
+- **What was in the image.** Everything in the memory of the VM that took the snapshot is in all others, so [keep secrets
+  out](images.md#keep-secrets-out). Memory that was freed before is cleared, except for a few pages, but do not rely on that.
+
+Faulty memory that changes when its neighbours are used a lot (Rowhammer) could break these rules, as it could those between any
+programs.
+
 ## Network
 
 Without `-n`, the VM is not connected to anything. With `-n user` it can reach public IPv4 addresses, and look up names. The
@@ -169,7 +190,8 @@ host with the agent in the VM:
 
 ## Known limits
 
-- **KVM bugs and leaks through the processor's caches** are not covered by any of these layers.
+- **KVM bugs and leaks through the processor's caches** are not covered by any of these layers. See also [what VMs
+  share](#memory-that-vms-share).
 - **A VM can keep you waiting.** It may hang, or never answer. Give `exec`, `pull` and `save` a time limit with `-t`.
 - **Exit statuses are claims by the guest.** A command can itself end with 123, 124 or 125, or with 0 after a failure.
 - **No limit on CPU time or network traffic.** Use the host's tools, such as cgroups, if you need one. The number of VMs and their

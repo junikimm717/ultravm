@@ -10,7 +10,7 @@ For users who want to know what happens behind `fvm run`, and for contributors l
 | `fvm-image` | Builds, imports, exports and saves images. `fvm image` and `fvm save` call it | [`src/cli/`](../src/cli/) |
 | `fastvm` | The hypervisor: the program that is one virtual machine. It provides the memory, disks and network card; KVM, a part of the host's Linux, runs the processor | [`src/vmm/`](../src/vmm/) |
 | `fvm-agent` | A small program inside the VM that runs the commands `fvm` sends, and connects to the VM's ports for it | [`src/agent/`](../src/agent/) |
-| `vmlinux` | The Linux kernel inside the VM: version 7.3.11 with 10 patches and a reduced configuration | [`kernel/`](../kernel/) |
+| `vmlinux` | The Linux kernel inside the VM: version 7.3.11 with 11 patches and a reduced configuration | [`kernel/`](../kernel/) |
 | `fvm-web` | Optional: a server for [terminals in the browser](web.md). It uses `fvm` like you do | [`web/`](../web/) |
 | `ultravm` | Optional: runs [swarms of jobs](swarms.md), each with an `fvm run` of its own | [`swarm/`](../swarm/) |
 | `passt` | A separate project. Connects a VM to the internet without needing root | |
