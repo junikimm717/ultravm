@@ -6,8 +6,9 @@
 // processes, and cannot get any new ones.
 //
 // The sandbox is entered after everything has been opened, and in two steps: user namespaces need a
-// process with a single thread, while the system call filter has to cover all threads. If a step
-// fails, the VM does not start.
+// process with a single thread, while the system call filter has to cover all threads. The VM is
+// created in between, which needs calls that the filter forbids. If a step fails, the VM does not
+// start.
 #pragma once
 
 enum sandbox_mode {

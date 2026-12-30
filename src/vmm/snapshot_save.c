@@ -37,7 +37,7 @@ static void check_xsave_size(void)
 		die("this CPU has more registers than a snapshot can hold");
 }
 
-void snapshot_prepare_saving(const char *path)
+void snapshot_create_file(const char *path)
 {
 	if (ram_chunk_count() > MAX_CHUNKS)
 		die("this VM has too much memory for a snapshot");
@@ -47,6 +47,10 @@ void snapshot_prepare_saving(const char *path)
 	if (snapshot.fd < 0)
 		die_errno("cannot create the snapshot %s", path);
 	snapshot_allocate_vcpus();
+}
+
+void snapshot_prepare_saving(void)
+{
 	memcpy(&snapshot.header->host_cpuid, vm.host_cpuid,
 	       sizeof(*vm.host_cpuid) + vm.host_cpuid->nent * sizeof(vm.host_cpuid->entries[0]));
 	known_msrs.header.nmsrs = MAX_MSRS;

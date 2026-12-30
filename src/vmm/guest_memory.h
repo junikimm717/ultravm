@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Guest RAM: where things are in it, and the only way to reach it safely.
 #pragma once
+#include <stdbool.h>
 #include <stdint.h>
 
 #define PAGE_SIZE 4096ul
@@ -26,7 +27,11 @@ struct guest_memory {
 };
 extern struct guest_memory guest_memory;
 
-void guest_memory_create(uint64_t size);
+void guest_memory_allocate(uint64_t size);
+
+// Give the memory to the VM. This may wait for a millisecond or two, in which KVM makes sure that
+// no other CPU still uses its old list of memory.
+void guest_memory_register(void);
 
 // Translate a guest-physical range to a pointer. Returns null unless all of it is RAM.
 void *guest_pointer(uint64_t address, uint64_t length);
@@ -34,6 +39,6 @@ void *guest_pointer(uint64_t address, uint64_t length);
 // The guest-physical address of the byte at `offset` in RAM.
 uint64_t guest_address(uint64_t offset);
 
-// Map guest RAM in the CPU's nested page tables in bulk, instead of one exit per page. Only an
-// optimisation.
-void guest_memory_prefault(uint64_t address, uint64_t length);
+// Map guest RAM in the VM's page tables in bulk, instead of one exit per page. Only one thread at a
+// time can do this with the same vCPU. Only an optimisation: returns false if it is not possible.
+bool guest_memory_map(int vcpu, uint64_t address, uint64_t length);

@@ -25,7 +25,7 @@ static void add_region(int slot, uint64_t address, uint64_t offset, uint64_t siz
 	CHECK(ioctl(vm.fd, KVM_SET_USER_MEMORY_REGION, &region));
 }
 
-void guest_memory_create(uint64_t size)
+void guest_memory_allocate(uint64_t size)
 {
 	// Aligned, so that both page tables can use huge pages
 	uintptr_t memory = (uintptr_t)allocate_zeroed(size + HUGE_PAGE_SIZE);
@@ -35,10 +35,15 @@ void guest_memory_create(uint64_t size)
 	// Linux initializes its page descriptors lazily only in the highest memory zone. So a big
 	// VM gets little memory below 4 GiB, which is a zone of its own.
 	guest_memory.low_size = size <= 1ul << 30 ? size : 128ul << 20;
-	add_region(0, 0, 0, guest_memory.low_size);
-	if (size > guest_memory.low_size)
-		add_region(1, UPPER_RAM_START, guest_memory.low_size, size - guest_memory.low_size);
-	trace_mark("memory", 0);
+}
+
+void guest_memory_register(void)
+{
+	uint64_t low_size = guest_memory.low_size;
+	add_region(0, 0, 0, low_size);
+	if (guest_memory.size > low_size)
+		add_region(1, UPPER_RAM_START, low_size, guest_memory.size - low_size);
+	trace_mark("memory registered", 0);
 }
 
 void *guest_pointer(uint64_t address, uint64_t length)
@@ -59,19 +64,23 @@ uint64_t guest_address(uint64_t offset)
 	return offset - guest_memory.low_size + UPPER_RAM_START;
 }
 
-void guest_memory_prefault(uint64_t address, uint64_t length)
+bool guest_memory_map(int vcpu, uint64_t address, uint64_t length)
 {
 #ifdef KVM_PRE_FAULT_MEMORY
 	struct kvm_pre_fault_memory range = {
 	    .gpa = address & ~(PAGE_SIZE - 1),
 	    .size = (length + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1),
 	};
-	while (range.size && ioctl(vm.vcpus[0].fd, KVM_PRE_FAULT_MEMORY, &range) < 0) {
+	while (range.size && ioctl(vm.vcpus[vcpu].fd, KVM_PRE_FAULT_MEMORY, &range) < 0) {
 		if (errno == EINTR || errno == EAGAIN)
 			continue;
 		if (verbose)
-			perror("fastvm: prefault");
-		return;
+			perror("fastvm: cannot map memory in bulk");
+		return false;
 	}
+	return true;
+#else
+	(void)vcpu, (void)address, (void)length;
+	return false;
 #endif
 }

@@ -31,8 +31,8 @@
 #define SYS_landlock_restrict_self 446
 #endif
 
-// Standard streams, VM, channel, profiler, snapshot and pagemap, then those of -l, vCPUs, devices
-#define MAX_KEPT_FDS (8 + MAX_HELD_FDS + MAX_VCPUS + 2 * MAX_DEVICES)
+// Standard streams, KVM, channel, profiler, snapshot and pagemap, then those of -l, devices
+#define MAX_KEPT_FDS (8 + MAX_HELD_FDS + 2 * MAX_DEVICES)
 
 struct fd_list {
 	int fds[MAX_KEPT_FDS];
@@ -54,11 +54,9 @@ static int compare_ints(const void *a, const void *b)
 static void close_other_fds(void)
 {
 	struct fd_list keep = {.fds = {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO}, .count = 3};
-	keep_fd(&keep, vm.fd);
+	keep_fd(&keep, vm.kvm_fd);
 	for (int i = 0; i < MAX_HELD_FDS; i++)
 		keep_fd(&keep, vm.held_fds[i] ? vm.held_fds[i] : -1);
-	for (int i = 0; i < vm.vcpu_count; i++)
-		keep_fd(&keep, vm.vcpus[i].fd);
 	for (int i = 0; i < devices.count; i++) {
 		keep_fd(&keep, devices.list[i].fd);
 		if (virtio_has_thread(&devices.list[i]))

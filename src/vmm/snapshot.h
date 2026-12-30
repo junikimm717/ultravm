@@ -49,9 +49,13 @@ struct saved_disk {
 	int64_t size, modified_sec, modified_nsec; // to notice when the file has changed
 };
 
-// Consecutive pages that clones use when they start
+// Consecutive pages that clones use when they start. A run does not cross a multiple of
+// MAX_RUN_LENGTH, so that several threads can share the work.
+#define MAX_RUN_LENGTH 64
 struct page_run {
-	uint32_t first_page, count;
+	uint32_t first_page;
+	uint32_t count : 31;
+	uint32_t is_written : 1; // so every clone needs a copy; the others can be shared
 };
 
 struct snapshot_header {
@@ -97,8 +101,11 @@ uint64_t ram_chunk_count(void);
 // Remember the path of a disk for clones.
 void snapshot_remember_disk(int device_index, const char *path);
 
-// Prepare what has to be done before entering the sandbox.
-void snapshot_prepare_saving(const char *path);
+// Create the file, before entering the sandbox.
+void snapshot_create_file(const char *path);
+
+// Find out what there is to save, once the VM exists, and while KVM is still open.
+void snapshot_prepare_saving(void);
 
 // Save the VM and exit. Runs on the vCPU that asked for it. The guest has parked the others.
 __attribute__((noreturn)) void snapshot_save(int requesting_vcpu);

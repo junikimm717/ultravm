@@ -69,14 +69,15 @@ swarms, unless you name one directly.
 they mostly wait, for example for an AI model, use more, such as `-j 500`. If you do, or if the image has a lot of memory,
 [set limits](many-vms.md#limits) first: they hold for all swarms and other VMs together.
 
-Measured on a laptop with 24 processor threads (Ryzen AI 9 HX 370) and the `playground` image. Each was run once:
+Measured on a laptop with 24 processor threads (Ryzen AI 9 HX 370) and the `playground` image. Each was run once,
+except for the third. That took 8.6 s twice, but 15 and 25 s when Linux first had to free memory:
 
 | Swarm | Time |
 |---|---|
-| 1000 jobs that do nothing | 1.5 s |
-| 5000 jobs that do nothing | 7.7 s |
-| 1000 jobs that each get a C file, compile it, run it, and copy the program out | 9.5 s |
-| 1000 jobs that wait for one second, with `-j 500` | 3.1 s |
+| 1000 jobs that do nothing | 1.3 s |
+| 5000 jobs that do nothing | 5.4 s |
+| 1000 jobs that each get a C file, compile it, run it, and copy the program out | 8.6 s |
+| 1000 jobs that wait for one second, with `-j 500` | 3.0 s |
 
 ## On several machines
 

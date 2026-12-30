@@ -184,7 +184,7 @@ def succeeded(done):
     return done
 
 
-def console(command, timeout):
+def console(command, timeout, status=0):
     """Run a VM until it ends by itself, and return the lines on its console."""
     try:
         done = subprocess.run(
@@ -198,7 +198,7 @@ def console(command, timeout):
         tail = (error.stdout or b"").decode(errors="replace")[-300:]
         raise CheckFailed(f"the VM did not end in {timeout} s; its console: {tail!r}") from None
     lines = done.stdout.decode(errors="replace").splitlines()
-    if done.returncode:
+    if done.returncode != status:
         raise CheckFailed(f"the VM ended with status {done.returncode}: {lines[-5:]}")
     return lines
 

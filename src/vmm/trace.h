@@ -10,4 +10,5 @@ void trace_start(void);
 void trace_mark(const char *label, uint32_t value);
 void trace_port_access(uint16_t port);
 void trace_mmio_access(void);
+void trace_open_statistics(void); // of KVM, about the first vCPU, before that runs
 void trace_print(void);

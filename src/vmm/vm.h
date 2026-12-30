@@ -26,9 +26,11 @@ struct vm {
 };
 extern struct vm vm;
 
+// Open KVM, and find out what this host offers.
+void vm_open_kvm(void);
+
+// Create the VM, with interrupt controllers but without memory and vCPUs.
 void vm_create(void);
-void vm_create_interrupt_controller(void);
-void vm_read_host_cpuid(void);
 
 void vm_set_irq(int irq, int level);
 void vm_pulse_irq(int irq);

@@ -49,8 +49,8 @@ Processor time and network traffic are not limited, and the number of VMs only i
 
 ### The sandbox
 
-It is set up after `fastvm` has opened its files and before the guest runs its first instruction. If any step fails, the VM
-does not start. It costs about 0.7 ms.
+It is set up after `fastvm` has opened its files. The VM is only created inside of it, and the system call filter follows before the
+guest runs its first instruction. If any step fails, the VM does not start. It costs about 0.7 ms.
 
 | Step | Effect |
 |---|---|

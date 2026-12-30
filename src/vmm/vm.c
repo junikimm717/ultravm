@@ -16,27 +16,9 @@
 // KVM needs three pages for itself on Intel CPUs, at an address the guest does not use
 #define TSS_ADDRESS 0xfffbd000ul
 
-struct vm vm = {.vcpu_count = 1};
+struct vm vm = {.kvm_fd = -1, .fd = -1, .vcpu_count = 1};
 
-void vm_create(void)
-{
-	vm.kvm_fd = open("/dev/kvm", O_RDWR | O_CLOEXEC);
-	if (vm.kvm_fd < 0)
-		die_errno("cannot open /dev/kvm; check that this machine supports virtualization "
-			  "and that you may access the device");
-	vm.fd = CHECK(ioctl(vm.kvm_fd, KVM_CREATE_VM, 0));
-	trace_mark("vm created", 0);
-}
-
-void vm_create_interrupt_controller(void)
-{
-	vm.run_size = CHECK(ioctl(vm.kvm_fd, KVM_GET_VCPU_MMAP_SIZE, 0));
-	CHECK(ioctl(vm.fd, KVM_SET_TSS_ADDR, TSS_ADDRESS));
-	CHECK(ioctl(vm.fd, KVM_CREATE_IRQCHIP, 0));
-	trace_mark("irqchip", 0);
-}
-
-void vm_read_host_cpuid(void)
+static void read_host_cpuid(void)
 {
 	struct kvm_cpuid2 *cpuid =
 	    calloc(1, sizeof(*cpuid) + MAX_CPUID_ENTRIES * sizeof(cpuid->entries[0]));
@@ -45,7 +27,25 @@ void vm_read_host_cpuid(void)
 	cpuid->nent = MAX_CPUID_ENTRIES;
 	CHECK(ioctl(vm.kvm_fd, KVM_GET_SUPPORTED_CPUID, cpuid));
 	vm.host_cpuid = cpuid;
-	trace_mark("cpuid", cpuid->nent);
+}
+
+void vm_open_kvm(void)
+{
+	vm.kvm_fd = open("/dev/kvm", O_RDWR | O_CLOEXEC);
+	if (vm.kvm_fd < 0)
+		die_errno("cannot open /dev/kvm; check that this machine supports virtualization "
+			  "and that you may access the device");
+	vm.run_size = CHECK(ioctl(vm.kvm_fd, KVM_GET_VCPU_MMAP_SIZE, 0));
+	read_host_cpuid();
+	trace_mark("kvm opened", 0);
+}
+
+void vm_create(void)
+{
+	vm.fd = CHECK(ioctl(vm.kvm_fd, KVM_CREATE_VM, 0));
+	CHECK(ioctl(vm.fd, KVM_SET_TSS_ADDR, TSS_ADDRESS));
+	CHECK(ioctl(vm.fd, KVM_CREATE_IRQCHIP, 0));
+	trace_mark("vm created", 0);
 }
 
 void vm_set_irq(int irq, int level)

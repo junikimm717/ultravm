@@ -103,8 +103,6 @@ static void allow_ioctls(struct syscall_filter *filter, const struct device_summ
 		allow_if(filter, TUNSETOFFLOAD);
 	if (terminal.is_raw)
 		ALLOW_EACH(filter, TCSETS, TCSETS2, TCGETS, TCGETS2);
-	if (verbose)
-		allow_if(filter, KVM_GET_STATS_FD);
 	if (snapshot.fd >= 0)
 		ALLOW_EACH(filter, KVM_GET_MP_STATE, KVM_GET_SREGS, KVM_GET_DEBUGREGS, KVM_GET_XCRS,
 			   KVM_GET_XSAVE2, KVM_GET_LAPIC, KVM_GET_VCPU_EVENTS, KVM_GET_CPUID2,

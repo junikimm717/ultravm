@@ -301,6 +301,29 @@ def expect_all_different(numbers, count):
     expect(len(set(numbers)), count, "different random numbers")
 
 
+@check("memory that was recorded is loaded before the VM runs")
+def check_memory_that_was_recorded_is_loaded_before(test):
+    snapshot = test.scratch / "small.snap"
+    options = ["-p", 2, "-m", 512, "-s", snapshot]
+    console(test.boot_command("short-clone.sh", *options, disk=test.copy_disk()), timeout=30)
+    faults_before = min(page_faults(test, snapshot))
+    console([test.programs / "fastvm", "-r", snapshot, "-W", "300"], timeout=30)
+    if tuple(map(int, platform.release().split(".")[:2])) < (6, 11):
+        return  # Linux cannot map memory in bulk yet, so only copying gets faster
+    faults = max(page_faults(test, snapshot))
+    if faults > faults_before / 2:
+        raise CheckFailed(f"{faults} page faults, and {faults_before} before it was recorded")
+
+
+def page_faults(test, snapshot):
+    """How often a vCPU has stopped because a page was not mapped yet, for each of 4 clones."""
+    # With -v, status 3 tells that the VM has reset itself, which is how it should end
+    command = [test.programs / "fastvm", "-v", "-r", snapshot]
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        clones = list(pool.map(lambda _: console(command, timeout=10, status=3), range(4)))
+    return [int(line.split()[-1]) for lines in clones for line in lines if "kvm.pf_taken" in line]
+
+
 @check("the clock is right")
 def check_the_clock_is_right(test):
     error = int(test.output("date", "+%s")) - time.time()

@@ -51,16 +51,26 @@ static void add_other_devices(const struct options *options)
 	}
 }
 
-static void boot_kernel(const struct options *options)
+static struct loaded_kernel prepare_boot(const struct options *options)
 {
+	open_disks(options);
+	add_other_devices(options);
+	guest_memory_allocate(options->memory_mib << 20);
 	struct loaded_kernel kernel = load_kernel(options->kernel);
 	write_boot_information(&kernel, options->initrd, options->command_line);
-	vcpu_create_all(kernel.entry);
-	if (kernel.end > KERNEL_START)
-		guest_memory_prefault(KERNEL_START, kernel.end - KERNEL_START);
-	trace_mark("prefault", 0);
 	if (options->snapshot_to_save)
-		snapshot_prepare_saving(options->snapshot_to_save);
+		snapshot_create_file(options->snapshot_to_save);
+	return kernel;
+}
+
+static void create_vcpus_to_boot(const struct options *options, const struct loaded_kernel *kernel)
+{
+	vcpu_create_all(kernel->entry);
+	if (kernel->end > KERNEL_START)
+		guest_memory_map(0, KERNEL_START, kernel->end - KERNEL_START);
+	trace_mark("kernel mapped", 0);
+	if (options->snapshot_to_save)
+		snapshot_prepare_saving();
 }
 
 static void restore_devices(const struct options *options)
@@ -75,18 +85,19 @@ static void restore_devices(const struct options *options)
 	snapshot_restore_devices(&connections);
 }
 
-static void restore_snapshot(void)
+static void prepare_clone(const struct options *options)
 {
-	snapshot_check_cpu();
+	snapshot_open(options->snapshot_to_restore, training.duration_ms);
+	working_set_request(); // as early as possible: it continues in the background
+	guest_memory_allocate(snapshot.header->start.ram_size);
 	snapshot_map_ram();
 	if (training.duration_ms) {
-		snapshot_restore_vcpus();
-		training_open();
-		return;
+		training_prepare();
+	} else {
+		close(snapshot.fd);
+		snapshot.fd = -1;
 	}
-	snapshot_restore_vcpus();
-	close(snapshot.fd);
-	snapshot.fd = -1;
+	restore_devices(options);
 }
 
 static void start_threads(void)
@@ -127,36 +138,34 @@ int main(int argc, char **argv)
 	const bool is_clone = options.snapshot_to_restore;
 	apply_settings(&options);
 	snapshot_allocate_header();
-	if (is_clone) {
-		snapshot_open(options.snapshot_to_restore, training.duration_ms);
-		working_set_request(); // as early as possible: it continues in the background
-	} else {
-		open_disks(&options);
-	}
+	struct loaded_kernel kernel = {0};
+	if (is_clone)
+		prepare_clone(&options);
+	else
+		kernel = prepare_boot(&options);
 	if (options.profile_path)
 		profiler_open(options.profile_interval_us, options.profile_path);
 	cmos_initialize();
 	signal(SIGPIPE, SIG_IGN);
 	vcpu_pin_to_host(options.first_host_cpu);
-
-	vm_create();
+	vm_open_kvm();
 	if (is_clone)
-		restore_devices(&options);
-	else
-		add_other_devices(&options);
-	vm_create_interrupt_controller();
-	guest_memory_create(is_clone ? snapshot.header->start.ram_size : options.memory_mib << 20);
-	vm_read_host_cpuid();
-	if (is_clone)
-		restore_snapshot();
-	else
-		boot_kernel(&options);
-	close(vm.kvm_fd);
+		snapshot_check_cpu();
 
 	// From here on, the order matters for security. See sandbox.h.
 	sandbox_enter(options.sandbox);
+	vm_create();
 	terminal_make_raw();
-	start_threads();
+	start_threads(); // before the next step, because they can use the time that it waits
+	guest_memory_register();
+	if (is_clone)
+		snapshot_restore_vcpus();
+	else
+		create_vcpus_to_boot(&options, &kernel);
+	close(vm.kvm_fd);
+	trace_open_statistics();
+	threads_load_memory();
+	trace_mark("memory loaded", 0);
 	sandbox_filter_syscalls(options.sandbox);
 	threads_release();
 	trace_mark("entering guest", 0);

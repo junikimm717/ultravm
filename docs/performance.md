@@ -58,40 +58,72 @@ Time until the program in the VM runs again, with the sandbox on, on the desktop
 | Minimal Linux; the snapshot is of an Alpine shell | 45.9 ms | **4.0 ms** |
 | Debian with Python and numpy loaded | 238 ms | **4.6 ms** |
 
-With the `fvm` command around it, on the same computer: `fvm run dev -- true` takes 10.6 ms from start to finish, and
-`fvm exec` in a running VM 1.1 ms.
+With the `fvm` command around it, for the image `dev`, from start to finish:
+
+| | Laptop | Desktop, on two cores |
+|---|---|---|
+| `fvm run dev -- true` | 10 ms | 14 ms |
+| `fvm run dev -- bash -lc true` | 17 ms | 19 ms |
+| `fvm run dev -- python3 -c 1` | 35 ms | 29 ms |
+| `fvm exec` of `true` in a running VM | 2.4 ms | 1.2 ms |
 
 On the laptop, 100 copies of the numpy VM, started at once, were ready in 77 ms and needed about 2.5 MB of memory each.
 
 `fvm forward` moves about 200 MB/s in each direction at the same time on the laptop, and a round trip takes 0.1 ms.
 
-About 0.7 ms of a start is the sandbox. A good part of the rest is the guest touching its memory for the first time, one page
-after another.
+About 0.7 ms of a start is the sandbox. Most of the rest is memory.
+
+### Loading memory at once
+
+A new VM has all of its memory mapped to the snapshot, but none of it loaded. If nothing is done about that, the guest stops at every
+page of 4 KB that it uses for the first time, and waits until Linux has mapped or copied it. For `fvm run dev -- true`, that
+happens more than a thousand times, one after another, on a single core.
+
+But every VM of an image begins with nearly the same pages. So when `fvm` prepares an image, it starts a copy that runs a shell, and
+records which pages that reads, and which it writes (`fastvm -W`). For `dev`, these are 9 and 6 MB. Later VMs load them
+before the guest runs, with all threads that `fastvm` has anyway:
+
+1. **Copy** the pages that will be written. On the laptop, this costs hardly any time: KVM makes `fastvm` wait for 1 to 2 ms after
+   it has created a VM, and the copying happens during that.
+2. **Map** all of them into the VM, each virtual CPU a part. Pages that are only read stay shared between all VMs.
+
+This turns waiting into work for several cores, so it helps most where some are idle:
+
+| `dev` image, medians | One page after another | At once |
+|---|---|---|
+| Laptop: `true` | 18.7 ms | **10.4 ms** |
+| Laptop: `bash -lc true` | 31.9 ms | **17.3 ms** |
+| Laptop: `python3 -c 1` | 43.6 ms | **35.0 ms** |
+| Laptop: 160 VMs with `true`, 24 at a time | 1.8 ms each | **1.2 ms each** |
+| Desktop, on two cores: `true` | 14.6 ms | **13.8 ms** |
+| Desktop, on two cores: `bash -lc true` | 24.6 ms | **19.4 ms** |
+| Desktop, on two cores: `python3 -c 1` | 28.1 ms | 29.2 ms |
+| Memory of an idle VM, laptop | 4.5 MB | 8.3 MB |
+
+Copying needs Linux 5.14 or newer on the host, and mapping needs 6.11. Without them, VMs start as in the first column. This was only
+measured on AMD processors.
 
 ### When the files are not in memory
 
 The numbers above are for the normal case: Linux keeps files that were used lately in otherwise unused memory. No RAM disk is
 needed. After a restart of the computer, or if other programs needed the memory, the snapshot has to be read from disk again.
-Many VMs share it, so only the first one is slower.
+Many VMs share it, so only the first one is slower. `fastvm` then requests all recorded pages from the disk at once, too.
 
-Time for all of `fvm run dev -- COMMAND`, medians of 8 to 15 runs, with a pause before each. The files were removed from memory with
+Medians of 12 runs, with a pause before each. The files were removed from memory with
 `posix_fadvise(POSIX_FADV_DONTNEED)`:
 
-| | In memory | From disk | From disk, before requesting at once |
-|---|---|---|---|
-| Laptop, NVMe SSD, encrypted: `true` | 23 ms | **42 ms** | 55 ms |
-| Laptop: `python3 -c 1` | 50 ms | **84 ms** | 110 ms |
-| Desktop, hard disks: `true` | 10 ms | **426 ms** | 773 ms |
-| Desktop: `python3 -c 1` | 25 ms | **835 ms** | 1323 ms |
-
-A start needs 20 to 30 MB of the snapshot, scattered over several hundred places. The guest would wait for one after another. So
-when `fvm` prepares an image, it starts a copy that runs a shell, and records which parts it uses (`fastvm -W`). If they are not
-in memory at the next start, `fastvm` requests all of them at once.
+| | In memory | From disk |
+|---|---|---|
+| Laptop, NVMe SSD, encrypted: `true` | 10 ms | 29 ms |
+| Laptop: `python3 -c 1` | 35 ms | 79 ms |
+| Desktop, hard disks: `true` | 14 ms | 358 ms |
+| Desktop: `python3 -c 1` | 29 ms | 945 ms |
 
 What we tried and did not keep:
 
-- **Copying these parts into the VM before it runs.** On the laptop, starts from memory took 18 instead of 23 ms. But each VM then
-  needed 27 instead of 5 MB, and 300 VMs at once were ready after 625 instead of 466 ms. On the desktop, it was slower.
+- **Copying all recorded pages**, also those that a VM only reads. Each VM then needed 27 MB, and 300 at once took longer.
+- **Copying from the very beginning**, while the VM is created. Both need the same lock in Linux, so they only waited for each
+  other.
 - **Recording more**, such as everything that `warm.sh` runs: five times as much to read, and all commands but one were slower.
 - **Reading the whole file, or storing it without compression:** no difference.
 

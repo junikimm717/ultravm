@@ -73,6 +73,18 @@ static bool header_fits_this_build(const struct snapshot_header *header)
 	       header->start.ram_size <= MAX_CHUNKS * HUGE_PAGE_SIZE;
 }
 
+static bool page_runs_are_inside_ram(const struct snapshot_header *header)
+{
+	uint64_t page_count = header->start.ram_size / PAGE_SIZE;
+	for (uint32_t i = 0; i < header->page_run_count; i++) {
+		const struct page_run *run = &header->page_runs[i];
+		if (run->count > MAX_RUN_LENGTH ||
+		    (uint64_t)run->first_page + run->count > page_count)
+			return false;
+	}
+	return true;
+}
+
 static bool read_exactly(void *target, size_t size, uint64_t offset)
 {
 	return pread(snapshot.fd, target, size, offset) == (ssize_t)size;
@@ -92,7 +104,8 @@ void snapshot_open(const char *path, bool writable)
 		die("%s was written by a different build of fastvm, take the snapshot again", path);
 	if (header->page_run_count > MAX_PAGE_RUNS ||
 	    !read_exactly(header->page_runs, header->page_run_count * sizeof(header->page_runs[0]),
-			  fixed_size))
+			  fixed_size) ||
+	    !page_runs_are_inside_ram(header))
 		die("%s: the recorded working set is damaged, take the snapshot again", path);
 	vm.vcpu_count = header->vcpu_count;
 	snapshot_allocate_vcpus();

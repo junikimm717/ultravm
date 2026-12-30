@@ -3,7 +3,7 @@
 Run code you don't trust in throw-away Linux virtual machines (VMs) that start in about 10 milliseconds.
 
     $ fvm run dev -- gcc --version
-    ⚡ VM ready in 10.8 ms
+    ⚡ VM ready in 6.0 ms
     gcc (Debian 12.2.0-14+deb12u1) 12.2.0
 
 Each VM has its own Linux kernel. It has no network and sees none of your files, unless you say so. Use it for what an AI agent wrote,
@@ -15,7 +15,7 @@ There are two commands:
 - **`ultravm`** runs hundreds of jobs, each in its own VM, on your computer or on several over `ssh`.
 
 It is fast because nothing boots. `fvm` boots an image once and saves the running machine, memory included. Every VM continues
-from that copy.
+from that copy, and loads the memory it will need all at once.
 
 **This is a prototype, and nobody independent has reviewed its security.** Read [what it doesn't protect you
 from](#what-it-doesnt-protect-you-from) before you rely on it.
@@ -81,13 +81,13 @@ For a single run, use `--allow pypi.org` instead.
 
 ## How fast
 
-| Median times on a desktop with a Ryzen 5 3600 | |
-|---|---|
-| `fvm run dev -- true`, from start to finish | 10.6 ms |
-| `fvm exec` in a VM that is running | 1.1 ms |
-| For comparison: booting a minimal Linux with the same kernel | 45.9 ms |
+| Median times | Laptop, Ryzen AI 9 HX 370 | Desktop, Ryzen 5 3600, using two cores |
+|---|---|---|
+| `fvm run dev -- true`, from start to finish | 10 ms | 14 ms |
+| The same with `bash -lc true` | 17 ms | 19 ms |
+| `fvm exec` in a VM that is running | 2.4 ms | 1.2 ms |
 
-The first start after a reboot has to read from disk, and is slower: 42 instead of 23 ms on a laptop's SSD.
+The first start after a reboot has to read from disk: 29 ms on the laptop's SSD, 0.4 s on the desktop's hard disks.
 [Performance](docs/performance.md) has more numbers, and where the time goes.
 
 ## Documentation

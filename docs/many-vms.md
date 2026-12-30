@@ -9,8 +9,8 @@ Measured on a laptop with 24 processor threads (Ryzen AI 9 HX 370) and 32 GB of 
 
 | VMs that wait for input | All ready after | Memory for each | All gone after |
 |---|---|---|---|
-| 100 | 0.13 s | 4 MB | 0.02 s |
-| 1000 | 1.8 s | 5 MB | 0.3 s |
+| 100 | 0.08 s | 5 MB | 0.01 s |
+| 1000 | 1.3 s | 6 MB | 0.2 s |
 
 They need so little because they share all memory that they have not changed. A VM that works needs more: compiling a
 small C program and running a few lines of Python took 45 to 85 MB, and a big build can take gigabytes.

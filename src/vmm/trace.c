@@ -29,7 +29,8 @@ static struct {
 	atomic_ulong port_accesses;
 	atomic_ulong mmio_accesses;
 	uint32_t accesses_per_port[PORT_COUNT];
-} trace;
+	int statistics_fd;
+} trace = {.statistics_fd = -1};
 
 void trace_start(void)
 {
@@ -59,6 +60,13 @@ void trace_mmio_access(void)
 		trace.mmio_accesses++;
 }
 
+// While a vCPU runs, KVM lets nobody else make calls about it. So this cannot wait until the end.
+void trace_open_statistics(void)
+{
+	if (verbose)
+		trace.statistics_fd = ioctl(vm.vcpus[0].fd, KVM_GET_STATS_FD, 0);
+}
+
 static void print_marks(void)
 {
 	uint64_t previous = trace.start_time;
@@ -81,7 +89,7 @@ static void print_accesses(void)
 
 static void print_kvm_statistics(void)
 {
-	int fd = ioctl(vm.vcpus[0].fd, KVM_GET_STATS_FD, 0);
+	int fd = trace.statistics_fd;
 	struct kvm_stats_header header;
 	if (fd < 0 || pread(fd, &header, sizeof(header), 0) != sizeof(header))
 		return;
