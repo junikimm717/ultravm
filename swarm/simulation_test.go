@@ -3,6 +3,8 @@
 // goes wrong: messages get lost, come twice or minutes late, workers and coordinators crash, and
 // clocks disagree. The code is the real one, except for the VMs and the connections.
 
+//go:build go1.25
+
 package main
 
 import (
