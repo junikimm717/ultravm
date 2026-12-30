@@ -11,8 +11,8 @@ fi
 sudo apt-get update -qq
 sudo apt-get install -y -qq passt zstd e2fsprogs cpio socat
 
-# After the packages, because installing them can set the permissions again. The rule is for the case
-# that this happens once more.
+# After the packages, because installing them can set the permissions again. The rule is for the
+# case that this happens once more.
 echo 'KERNEL=="kvm", MODE="0666"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
 sudo udevadm control --reload-rules
 sudo chmod 666 /dev/kvm
@@ -23,7 +23,7 @@ if [ -e "/proc/sys/${restriction//.//}" ]; then
     sudo sysctl -q "$restriction=0"
 fi
 
-if ! passt --help 2>&1 | grep -q -- --dns-host; then
+if ! grep -q -- --dns-host <<<"$(passt --help 2>&1)"; then
     echo "::error::The passt of this runner is too old. Use a newer Ubuntu."
     exit 1
 fi
