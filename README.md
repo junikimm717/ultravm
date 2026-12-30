@@ -22,19 +22,21 @@ from](#what-it-doesnt-protect-you-from) before you rely on it.
 
 ## Install
 
-You need Linux on an x86-64 processor, with access to `/dev/kvm`. There are no ready-made downloads yet, so you build it, including its
-Linux kernel. That takes a few minutes. On Debian 13, this installs what the build needs:
+You need Linux on an x86-64 processor, with access to `/dev/kvm`, and four common programs. On Debian, Ubuntu and Fedora, the packages are
+called `passt`, `python3`, `zstd` and `e2fsprogs`.
 
-    sudo apt install git curl make gcc libc6-dev flex bison bc cpio file perl patch xz-utils zstd \
-        libelf-dev libssl-dev golang-go python3 passt e2fsprogs
+Download the [latest release](https://github.com/junikimm717/ultravm/releases/latest), and install it into `~/.local`. This needs no root:
 
-Then build it, install it into `~/.local`, and make the image `dev`, which has Debian with C and C++ compilers, Python and Node.js:
+    curl -LO https://github.com/junikimm717/ultravm/releases/download/v0.1.0/fvm-0.1.0-x86_64.tar.zst
+    tar xf fvm-0.1.0-x86_64.tar.zst
+    fvm-0.1.0-x86_64/install.sh
 
-    git clone https://github.com/junikimm717/ultravm && cd ultravm
-    make all swarm && make install
-    fvm image build dev images/dev
+If something is missing, such as access to `/dev/kvm` or a permission that Ubuntu requires, it says what to do. Then make the image `dev`,
+which has Debian with C and C++ compilers, Python and Node.js. This downloads packages, and takes a minute or two:
 
-If something is missing, such as access to `/dev/kvm` or a permission that Ubuntu requires, `make install` says what to do. To install elsewhere or uninstall, see [building](docs/building.md).
+    fvm image build dev fvm-0.1.0-x86_64/images/dev
+
+To install elsewhere, uninstall, or build all of it yourself, including the Linux kernel, see [building](docs/building.md).
 
 ## Use it
 

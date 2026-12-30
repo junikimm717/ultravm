@@ -4,6 +4,13 @@ For people who build from source, or publish a release.
 
 ## For yourself
 
+On Debian 13, this installs what the build needs:
+
+    sudo apt install git curl make gcc libc6-dev flex bison bc cpio file perl patch xz-utils zstd \
+        libelf-dev libssl-dev golang-go python3 passt e2fsprogs
+
+Then, in a clone of this repository:
+
     make                  # builds everything into build/, with your compiler; use it as build/fvm
     make web              # also builds the web server, which needs Go 1.24 or newer
     make swarm            # also builds ultravm, which needs Go as well
