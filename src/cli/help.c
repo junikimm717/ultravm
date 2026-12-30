@@ -26,7 +26,8 @@
 	"  -v             show the VM's console and the hypervisor's messages on stderr\n"
 
 #define IMAGE_ARGUMENT \
-	"IMAGE is the name or ID of an image (see: fvm image ls) or the path of a snapshot file.\n"
+	"IMAGE is the name or ID of an image (see: fvm image ls), the name of a setup (see: fvm\n" \
+	"new --help), or the path of a snapshot file.\n"
 
 const char help_overview[] =
 	"usage: fvm COMMAND ...\n"
@@ -52,6 +53,12 @@ const char help_overview[] =
 	"  fvm stop NAME                     switch it off, but keep its disk\n"
 	"  fvm start [OPTIONS] NAME          switch it on again\n"
 	"  fvm rm NAME                       delete it\n"
+	"\n"
+	"Settings with a name, for the VMs of a project, kept in its fvm.toml:\n"
+	"  fvm new NAME IMAGE                then use NAME like an image: fvm run NAME\n"
+	"  fvm show [NAME]                   all settings, and how to change them\n"
+	"  fvm allow NAME SERVER...          let its VMs reach servers on the internet\n"
+	"  fvm set NAME SETTING VALUE...\n"
 	"\n"
 	"Other:\n"
 	"  fvm image ...                     build, import, export, list and remove images\n"
@@ -197,6 +204,43 @@ const char help_init[] =
 	"Creates .fvm in the current directory. Whenever fvm runs there or below, it keeps its\n"
 	"images in it, instead of in ~/.local/share/fvm. Then a project can be deleted with\n"
 	"everything that belongs to it. FVM_HOME takes precedence.\n";
+
+const char help_new[] =
+	"usage: fvm new NAME IMAGE\n"
+	"\n"
+	"Makes a setup: settings with a name, so that nobody has to type them again. It is stored\n"
+	"in fvm.toml, in this directory, or the next one above that has such a file. You can\n"
+	"edit it, and commit it together with your project.\n"
+	"\n"
+	"  fvm new build dev                 a setup named build, with the image dev\n"
+	"  fvm set build copy .              copy this directory into its VMs\n"
+	"  fvm run build -- make             use it. Options that you give here win\n"
+	"  fvm show build                    all settings, and how to change them\n"
+	"\n"
+	"If an image has the same name, the setup is used.\n";
+
+const char help_allow[] =
+	"usage: fvm allow NAME SERVER...\n"
+	"\n"
+	"Lets the VMs of a setup reach servers on the internet, in addition to those that it\n"
+	"allows already. It holds for VMs that are started from now on.\n"
+	"\n"
+	"  fvm allow build pypi.org files.pythonhosted.org\n"
+	"  fvm allow build '*.npmjs.org'     everything below npmjs.org\n"
+	"  fvm allow build github.com:22     another port than 80 and 443\n"
+	"  fvm allow build '*'               all of the internet\n";
+
+const char help_set[] =
+	"usage: fvm set NAME SETTING VALUE...\n"
+	"\n"
+	"Changes a setting of a setup. The value 'none' removes it. To see all settings, with an\n"
+	"example for each: fvm show NAME\n";
+
+const char help_show[] =
+	"usage: fvm show [NAME]\n"
+	"\n"
+	"Shows all settings of a setup, also those that are not set, and how to change them.\n"
+	"Without a name, lists the setups that can be used in this directory.\n";
 
 const char help_version[] =
 	"usage: fvm version\n"

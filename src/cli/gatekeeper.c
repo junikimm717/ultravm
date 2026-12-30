@@ -281,7 +281,21 @@ static void read_blocked(struct blocked_list *list, int log, off_t since)
 	fclose(file);
 }
 
-void show_blocked(int log, off_t since)
+static void explain_allowing(const struct blocked_list *blocked, const char *setup)
+{
+	if (!setup) {
+		fprintf(stderr, "To allow one of them, start the VM with: --allow NAME\n");
+		return;
+	}
+	fprintf(stderr, "To allow this: fvm allow %s", setup);
+	for (int i = 0; i < blocked->count; i++) {
+		if (*blocked->lines[i] != PRIVATE_MARK)
+			fprintf(stderr, " %s", blocked->lines[i]);
+	}
+	fputc('\n', stderr);
+}
+
+void show_blocked(int log, off_t since, const char *setup)
 {
 	static struct blocked_list blocked;
 	int could_be_allowed = 0;
@@ -300,5 +314,5 @@ void show_blocked(int log, off_t since)
 	if (blocked.more)
 		fprintf(stderr, "  ... and more\n");
 	if (could_be_allowed)
-		fprintf(stderr, "To allow one of them, start the VM with: --allow NAME\n");
+		explain_allowing(&blocked, setup);
 }

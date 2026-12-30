@@ -17,6 +17,7 @@ struct vm_options {
 	const char *own_disk;     // the VM writes to this file; NULL: to memory
 	const char *disk_limit;   // for fastvm -g: how big that may become, in MiB
 	struct allowlist allowed; // servers that the VM may reach without a network
+	bool report_blocked;      // also if there are none
 };
 
 struct vm {

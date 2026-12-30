@@ -19,5 +19,6 @@ struct gatekeeper start_gatekeeper(const struct allowlist *list, int socket_file
 // Until programs in the VM can connect. Returns false if that did not work.
 bool wait_for_gatekeeper(const struct gatekeeper *gatekeeper);
 
-// Tells the user what was blocked since the log had this length, and how to allow it.
-void show_blocked(int log, off_t since);
+// Tells the user what was blocked since the log had this length, and how to allow it: in the setup
+// of this name, or if that is NULL, with an option.
+void show_blocked(int log, off_t since, const char *setup);

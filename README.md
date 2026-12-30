@@ -110,13 +110,18 @@ computer's memory, set a limit once. It holds for all your VMs together, and fur
 
 [How to choose the numbers](docs/many-vms.md).
 
-**Network.** A VM has no internet access until you allow it, one server at a time:
+**Settings with a name.** Instead of repeating options, give them a name. `fvm show` lists all there are:
 
-    fvm run --allow pypi.org --allow files.pythonhosted.org dev -- pip install requests
+    fvm new build dev                                         # a setup named build, with the image dev
+    fvm run build -- pip download requests                   # "blocked ... To allow this: fvm allow build pypi.org"
+    fvm allow build pypi.org files.pythonhosted.org
+    fvm show build                                            # all settings, and how to change them
 
-If something else was blocked, `fvm` tells you its name afterwards. `*.example.com` stands for everything below
-`example.com`, and `github.com:22` for another port than 80 and 443. `-n user` opens all of the internet instead. Neither gives
-access to your computer or local network. For servers in the VM, use `fvm forward`.
+They are kept in `fvm.toml`, which you can commit. See [setups](docs/setups.md).
+
+**Network.** A VM has no internet access until you allow it, one server at a time as above, or with the option `--allow NAME`.
+`*.example.com` stands for everything below `example.com`, and `github.com:22` for another port than 80 and 443. `-n user` opens all
+of the internet instead. Neither gives access to your computer or local network. For servers in the VM, use `fvm forward`.
 
 **Your own image.** Write a directory with a `recipe` and a `setup.sh` that installs what you need, then run
 `fvm image build NAME DIRECTORY`. See [images](docs/images.md). A recipe can be a single line, `base = debian:12`. To keep the

@@ -244,6 +244,11 @@ static struct vm start_vm(const char *snapshot, const struct vm_options *options
 	return vm;
 }
 
+static bool needs_gatekeeper(const struct vm_options *options)
+{
+	return options->allowed.count || (options->report_blocked && !options->network);
+}
+
 static int listen_for_clients(const char *name)
 {
 	struct sockaddr_un address = socket_address(name);
@@ -292,7 +297,7 @@ struct vm start_private_vm(const char *snapshot, const struct vm_options *option
 	if (!options->record_ms) // while an image is prepared, others may be waiting for that
 		place = take_place(most_memory(snapshot, options), options->patience);
 	int socket_file = -1;
-	int direct = options->allowed.count ? listen_for_gatekeeper(&socket_file) : -1;
+	int direct = needs_gatekeeper(options) ? listen_for_gatekeeper(&socket_file) : -1;
 	int ends[2];
 	if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends))
 		die("cannot make a socket: %s", strerror(errno));
@@ -305,7 +310,7 @@ struct vm start_private_vm(const char *snapshot, const struct vm_options *option
 	struct vm vm = start_vm(snapshot, options, &vm_files, false);
 	close(ends[1]);
 	*channel = ends[0];
-	if (options->allowed.count)
+	if (needs_gatekeeper(options))
 		add_gatekeeper(&vm, &options->allowed, socket_file,
 			       memfd_create("blocked", MFD_CLOEXEC));
 	return vm;
@@ -352,7 +357,7 @@ struct vm start_named_vm(const char *snapshot, const struct vm_options *options,
 	char pid[16];
 	snprintf(pid, sizeof(pid), "%d", vm.pid);
 	write_vm_file(name, "pid", pid);
-	if (options->allowed.count) {
+	if (needs_gatekeeper(options)) {
 		write_vm_file(name, "blocked", "");
 		add_gatekeeper(&vm, &options->allowed,
 			       open(socket_address(name).sun_path, O_PATH | O_CLOEXEC),

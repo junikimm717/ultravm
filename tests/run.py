@@ -29,6 +29,7 @@ import network  # noqa: E402, F401 - adds its checks
 import parallel  # noqa: E402, F401 - adds its checks
 import refused  # noqa: E402, F401 - adds its checks
 import save  # noqa: E402, F401 - adds its checks
+import setups  # noqa: E402, F401 - adds its checks
 import terminal  # noqa: E402, F401 - adds its checks
 import versions  # noqa: E402, F401 - adds its checks
 from harness import (  # noqa: E402

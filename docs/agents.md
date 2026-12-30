@@ -15,6 +15,15 @@ change the user's computer. This page is all that you need for that.
   blocked another one, ask the user before you allow it, unless it obviously belongs to what you were asked to do. The code in the VM
   can send away what it sees. `-n user` allows all of the internet.
 
+## Use the project's settings
+
+If there is an `fvm.toml`, `fvm show` lists its setups, and `fvm show NAME` what they contain. Use them like an image:
+`fvm run NAME -- COMMAND`. Otherwise make one instead of repeating options ([more](setups.md)):
+
+    fvm new build IMAGE
+    fvm set build copy .
+    fvm set build time 10m
+
 ## Run something
 
     fvm run -t 60 -i . -w /work IMAGE -- make test

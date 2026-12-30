@@ -130,6 +130,8 @@ host with the agent in the VM:
 - With `fvm start --keep`, the VM writes to its own file instead, and nowhere else. It can make that file grow until only a tenth of
   your disk is free, or 10 GB of a big one. Set a limit with `-q`. Several such VMs do not know what the others were promised, so
   together they can use up the rest, too. The disk may be manipulated like any other, and is only used inside VMs.
+- `fvm.toml` may come with a repository. It can only have directories copied into the VM that are below its own, also through symbolic
+  links, and `fvm` does not use one that belongs to another user. But it does choose the image and the servers that the VM can reach.
 - `pull` receives an archive that the guest made, and unpacks it with the host's `tar`, always into a new directory. The
   content can still be hostile: symbolic links that point elsewhere, build scripts, git hooks.
 - `pull` has no size limit, so a guest can fill your disk with it. `-t` limits how long it takes.

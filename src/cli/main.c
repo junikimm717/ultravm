@@ -3,11 +3,8 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
-#include <getopt.h>
 #include <limits.h>
-#include <math.h>
 #include <signal.h>
-#include <stdnoreturn.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -22,30 +19,19 @@
 #include "kept.h"
 #include "launch_time.h"
 #include "limits.h"
+#include "options.h"
 #include "places.h"
 #include "save.h"
+#include "setup.h"
 #include "vm.h"
 
 #define HOME_IN_VM "/root"
 #define DEFAULT_UPLOAD_DIRECTORY "/work"
 #define DEFAULT_WRITE_BUDGET "4096" // MiB
-#define MAX_WRITE_BUDGET (1l << 40) // MiB
 #define NO_DISK_LIMIT "16777216"    // MiB. 16 TiB is as big as a file on ext4 can be
 #define START_TIME_LIMIT 10         // seconds until a new VM has to respond
 #define RECORDED_TIME "300"         // milliseconds of a VM's start, see record_start()
-#define KEEP_OPTION 256             // --keep has no short form
-#define ALLOW_OPTION 257            // nor has --allow
 #define LAST_MESSAGE_WAIT 300       // milliseconds for a VM that failed to say why
-
-struct options {
-	struct vm_options vm;
-	struct guest_command command;
-	const char *upload; // a directory to copy into the VM first
-	char *download;     // what to copy out of the VM at the end, as VM_DIR=HOST_DIR
-	double time_limit;  // in seconds, 0 for none
-	bool keep;          // the disk, when the VM is stopped
-	bool has_write_budget;
-};
 
 struct subcommand {
 	const char *name;
@@ -54,41 +40,12 @@ struct subcommand {
 	const char *help;
 };
 
-static noreturn void explain_usage(const struct subcommand *subcommand)
-{
-	int first_line = strcspn(subcommand->help, "\n");
-	fprintf(stderr, "%.*s\nFor more: fvm %s --help\n", first_line, subcommand->help,
-		subcommand->name);
-	exit(EXIT_FVM_FAILED);
-}
-
 static int connect_or_die(const char *name)
 {
 	int channel = connect_to_vm(name);
 	if (channel < 0)
 		die("no running VM named %s (to see all: fvm ls)", name);
 	return channel;
-}
-
-static void add_variable(struct options *options, char *variable)
-{
-	int count = 0;
-	while (options->command.variables[count])
-		count++;
-	if (count == COMMAND_MAX_VARIABLES)
-		die("too many -e: the limit is %d environment variables", COMMAND_MAX_VARIABLES);
-	options->command.variables[count] = variable;
-}
-
-static void use_terminal(struct options *options)
-{
-	static char variable[100]; // tells programs in the VM what our terminal can do
-	const char *type = getenv("TERM");
-	if (options->command.in_terminal)
-		return;
-	options->command.in_terminal = true;
-	snprintf(variable, sizeof(variable), "TERM=%s", type && *type ? type : "xterm-256color");
-	add_variable(options, variable);
 }
 
 static void choose_shell(struct options *options)
@@ -144,12 +101,19 @@ static int download(int channel, struct options *options, const char *host_direc
 
 static int run(struct options *options, char **arguments)
 {
+	const struct setup *setup = find_setup(arguments[0]);
+	const char *image = setup ? setup->image : arguments[0];
+	bool has_own_time_limit = options->time_limit;
+	if (setup) {
+		use_setup(options, setup);
+		use_setup_for_command(options, setup);
+	}
 	if (options->keep)
 		die("run always throws the VM away; use fvm start --keep");
 	choose_command(options, arguments);
 	options->command.when_started = launch_is_done;
 	const char *host_directory = split_download(options->download);
-	const char *snapshot = find_snapshot(arguments[0]);
+	const char *snapshot = find_snapshot(image);
 	int channel, status = 0;
 	struct vm vm = start_private_vm(snapshot, &options->vm, &channel);
 	if (!wait_for_servers(&vm)) {
@@ -181,8 +145,11 @@ static int run(struct options *options, char **arguments)
 	kill(vm.pid, SIGKILL);
 	if (vm.blocked_log >= 0) {
 		kill(vm.gatekeeper.pid, SIGKILL);
-		show_blocked(vm.blocked_log, 0);
+		show_blocked(vm.blocked_log, 0, setup ? setup->name : NULL);
 	}
+	if (status == EXIT_TIME_LIMIT && setup && setup->time && !has_own_time_limit)
+		fprintf(stderr, "fvm: ended after %s (to allow more: fvm set %s time 1h)\n",
+			setup->time_text, setup->name);
 	if (has_failed)
 		fprintf(stderr, "fvm: the VM ended before the command did\n");
 	return status;
@@ -225,6 +192,14 @@ static int start(struct options *options, char **arguments)
 		die("start has no option -o; use fvm pull later");
 	if (options->command.in_terminal)
 		die("start has no option -T; use fvm exec -T after it");
+	const struct setup *setup = image ? find_setup(image) : NULL;
+	if (setup) {
+		image = setup->image;
+		use_setup(options, setup);
+		if (setup->copy || setup->time || setup->directory || setup->variables)
+			fprintf(stderr, "fvm: copy, directory, time and env of a setup are only "
+					"for fvm run\n");
+	}
 	const char *snapshot = choose_snapshot(options, image, name);
 	struct vm vm = start_named_vm(snapshot, &options->vm, name);
 
@@ -258,7 +233,7 @@ static int exec(struct options *options, char **arguments)
 	if (status == EXIT_FVM_FAILED)
 		fprintf(stderr, "fvm: lost the connection to the VM\n");
 	if (blocked_log >= 0)
-		show_blocked(blocked_log, seen);
+		show_blocked(blocked_log, seen, NULL);
 	return status;
 }
 
@@ -322,6 +297,30 @@ static int limits(struct options *options, char **arguments)
 	return 0;
 }
 
+static int new(struct options *options, char **arguments)
+{
+	(void)options;
+	return new_setup(arguments);
+}
+
+static int allow(struct options *options, char **arguments)
+{
+	(void)options;
+	return allow_servers(arguments);
+}
+
+static int set(struct options *options, char **arguments)
+{
+	(void)options;
+	return change_setup(arguments);
+}
+
+static int show(struct options *options, char **arguments)
+{
+	(void)options;
+	return show_setups(arguments);
+}
+
 static int init(struct options *options, char **arguments)
 {
 	(void)options;
@@ -339,13 +338,15 @@ static int version(struct options *options, char **arguments)
 }
 
 static const struct subcommand subcommands[] = {
-    {"run", 1, -1, run, help_run},    {"start", 1, 2, start, help_start},
-    {"exec", 1, -1, exec, help_exec}, {"push", 3, 3, push, help_push},
-    {"pull", 3, 3, pull, help_pull},  {"stop", 1, 1, stop, help_stop},
-    {"save", 2, 2, save, help_save},  {"forward", 1, 17, forward, help_forward},
-    {"ls", 0, 0, list, help_ls},      {"limits", 0, 2, limits, help_limits},
-    {"init", 0, 0, init, help_init},  {"version", 0, 0, version, help_version},
-    {"rm", 1, 1, rm, help_rm},
+    {"run", 1, -1, run, help_run},       {"start", 1, 2, start, help_start},
+    {"exec", 1, -1, exec, help_exec},    {"push", 3, 3, push, help_push},
+    {"pull", 3, 3, pull, help_pull},     {"stop", 1, 1, stop, help_stop},
+    {"save", 2, 2, save, help_save},     {"forward", 1, 17, forward, help_forward},
+    {"ls", 0, 0, list, help_ls},         {"limits", 0, 2, limits, help_limits},
+    {"init", 0, 0, init, help_init},     {"version", 0, 0, version, help_version},
+    {"rm", 1, 1, rm, help_rm},           {"new", 2, 2, new, help_new},
+    {"allow", 2, -1, allow, help_allow}, {"set", 3, -1, set, help_set},
+    {"show", 0, 1, show, help_show},
 };
 
 static const struct subcommand *find_subcommand(const char *name)
@@ -355,89 +356,6 @@ static const struct subcommand *find_subcommand(const char *name)
 			return &subcommands[i];
 	}
 	die("there is no command '%s' (to see all: fvm --help)", name);
-}
-
-static double parse_seconds(char option, const char *text)
-{
-	char *end;
-	double seconds = strtod(text, &end);
-	if (end == text || *end || !isfinite(seconds) || seconds <= 0)
-		die("-%c needs a number of seconds above 0, not '%s'", option, text);
-	return seconds;
-}
-
-static const char *check_write_budget(const char *text)
-{
-	char *end;
-	errno = 0;
-	long mib = strtol(text, &end, 10);
-	if (end == text || *end || errno || mib < 0 || mib > MAX_WRITE_BUDGET)
-		die("-q needs a whole number of MiB, not '%s'", text);
-	return text;
-}
-
-// Returns the arguments after the options.
-static char **parse_options(const struct subcommand *subcommand, struct options *options, int argc,
-			    char **argv)
-{
-	static const struct option long_options[] = {
-	    {"help", no_argument, NULL, 'h'},
-	    {"keep", no_argument, NULL, KEEP_OPTION},
-	    {"allow", required_argument, NULL, ALLOW_OPTION},
-	    {0}};
-	int option;
-	optind = 2;
-	// The + stops at the first argument that is not an option: the rest is for the command.
-	while ((option = getopt_long(argc, argv, "+n:t:Tw:e:q:i:o:W:vh", long_options, NULL)) !=
-	       -1) {
-		switch (option) {
-		case 'n':
-			options->vm.network = optarg;
-			break;
-		case 't':
-			options->time_limit = parse_seconds(option, optarg);
-			break;
-		case 'T':
-			use_terminal(options);
-			break;
-		case 'w':
-			options->command.directory = optarg;
-			break;
-		case 'e':
-			add_variable(options, optarg);
-			break;
-		case 'q':
-			options->vm.write_budget = check_write_budget(optarg);
-			options->has_write_budget = true;
-			break;
-		case 'i':
-			options->upload = optarg;
-			break;
-		case 'o':
-			options->download = optarg;
-			break;
-		case 'W':
-			options->vm.patience = parse_seconds(option, optarg);
-			break;
-		case ALLOW_OPTION:
-			allow_server(&options->vm.allowed, optarg);
-			break;
-		case KEEP_OPTION:
-			options->keep = true;
-			break;
-		case 'v':
-			options->vm.show_console = true;
-			break;
-		case 'h':
-			fputs(subcommand->help, stdout);
-			exit(0);
-		default:
-			explain_usage(subcommand);
-		}
-	}
-	if (options->vm.network && options->vm.allowed.count)
-		die("use either -n or --allow: a VM with a network can reach more than is allowed");
-	return argv + optind;
 }
 
 // If our caller has closed stdin, stdout or stderr, the next file we open would take its place, and
@@ -504,10 +422,10 @@ int main(int argc, char **argv)
 	if (argc == 3 && help_fvm_image(&options, argv[1], argv[2]))
 		return 0;
 	const struct subcommand *subcommand = find_subcommand(argv[1]);
-	char **arguments = parse_options(subcommand, &options, argc, argv);
+	char **arguments = parse_options(&options, subcommand->name, subcommand->help, argc, argv);
 	int count = argc - (int)(arguments - argv);
 	if (count < subcommand->min_arguments ||
 	    (subcommand->max_arguments >= 0 && count > subcommand->max_arguments))
-		explain_usage(subcommand);
+		explain_usage(subcommand->name, subcommand->help);
 	return subcommand->run(&options, arguments);
 }

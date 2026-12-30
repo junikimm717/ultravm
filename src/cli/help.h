@@ -16,3 +16,7 @@ extern const char help_ls[];
 extern const char help_limits[];
 extern const char help_init[];
 extern const char help_version[];
+extern const char help_new[];
+extern const char help_allow[];
+extern const char help_set[];
+extern const char help_show[];
