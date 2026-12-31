@@ -197,7 +197,7 @@ def progress(vms, name):
 
 
 def expect_progress(vms, name):
-    """Until each task has come back to where it was and checked everything. Slow is fine, stuck is not."""
+    """Until each task has come back to where it was and checked everything. It may be slow."""
     begin = now = progress(vms, name)
     last_step = [time.monotonic()] * len(now)
     while any(then + steps > step for then, steps, step in zip(begin, ROUNDS, now, strict=True)):
