@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 
-from harness import GUESTS, ROOT, check, expect, succeeded
+from harness import GUESTS, ROOT, CheckFailed, check, expect, succeeded
 
 GATEWAY = "10.0.2.2"  # stands for the host in a VM started with "-n user"
 SITE = "example.com"
@@ -113,6 +113,17 @@ for thread in threads: thread.join()
 print(results.count(b"HTTP"))
 """
     expect(test.output("python3", "-c", script, options=allowing(SITE)), str(MAX_CONNECTIONS + 10))
+
+
+@check("--allow costs no processor time while nothing happens")
+def check_allow_is_idle(test):
+    with test.started("idle", options=allowing(SITE)) as execute:
+        succeeded(execute("getent", "hosts", SITE))  # from here on, processes wait for connections
+        script = "sleep 0.3; head -1 /proc/stat; sleep 0.5; head -1 /proc/stat"
+        lines = succeeded(execute("sh", "-c", script)).stdout.splitlines()
+        busy = [sum(int(ticks) for ticks in line.split()[1:4]) for line in lines]
+        if busy[1] - busy[0] > 10:
+            raise CheckFailed(f"{busy[1] - busy[0]} ticks of 10 ms in half a second")
 
 
 @check("--allow works for VMs that stay, and ends with them")

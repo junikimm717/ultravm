@@ -96,10 +96,11 @@ int add_interface_pair(const char *name, int index_here, int index_there, int th
 	return send_request();
 }
 
-int switch_interface_on(int index)
+int switch_interface(int index, int is_on)
 {
-	struct ifinfomsg interface = {
-	    .ifi_index = index, .ifi_flags = INTERFACE_IS_UP, .ifi_change = INTERFACE_IS_UP};
+	struct ifinfomsg interface = {.ifi_index = index,
+				      .ifi_flags = is_on ? INTERFACE_IS_UP : 0,
+				      .ifi_change = INTERFACE_IS_UP};
 	begin_request(RTM_NEWLINK, 0, &interface, sizeof(interface));
 	return send_request();
 }

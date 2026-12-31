@@ -23,8 +23,11 @@
 #define SOCK_NONBLOCK 04000
 #define SOL_SOCKET 1
 #define SO_LINGER 13
+#define SHUT_RDWR 2
 #define SO_RCVBUFFORCE 33
 #define WAITING_CLIENTS 256
+#define LISTENER_COUNT 64
+#define LOCK_PAUSE_MS 1
 
 #define INTERFACE "fvm0"
 #define INDEX_HERE 1000 // of the interface, on the side of the programs
@@ -37,9 +40,31 @@
 // Programs repeat a lost question only after 5 seconds, so there has to be room for many
 #define NAME_SERVER_BUFFER (8 << 20)
 
-// In our namespace. Created in advance, because processes that exist already could not get them.
+// In our namespace. Created in advance, because processes that exist already could not get them. A
+// listener keeps its port forever, so there are some to spare for a VM that is copied while it
+// runs, if its copies may use other ports.
 static int name_socket = -1;
-static int listeners[OUTSIDE_MAX_PORTS];
+static int listeners[LISTENER_COUNT];
+
+// Shared by all processes that serve the host. In a copy of a running VM, the one that serves the
+// host of the original is still there when the next one begins.
+static struct {
+	int lock;
+	int server;                           // the process that serves names now, or 0
+	unsigned short ports[LISTENER_COUNT]; // 0: not used yet
+	int is_listening[LISTENER_COUNT];
+} *shared;
+
+static void lock_shared(void)
+{
+	while (__atomic_exchange_n(&shared->lock, 1, __ATOMIC_ACQUIRE))
+		msleep(LOCK_PAUSE_MS);
+}
+
+static void unlock_shared(void)
+{
+	__atomic_store_n(&shared->lock, 0, __ATOMIC_RELEASE);
+}
 
 static int bind_to(int fd, unsigned int address, unsigned short port)
 {
@@ -52,7 +77,7 @@ static int open_sockets(void)
 {
 	const int buffer = NAME_SERVER_BUFFER;
 	name_socket = syscall(__NR_socket, AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-	for (int i = 0; i < OUTSIDE_MAX_PORTS; i++) {
+	for (int i = 0; i < LISTENER_COUNT; i++) {
 		listeners[i] =
 		    syscall(__NR_socket, AF_INET, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
 		if (listeners[i] < 0)
@@ -67,7 +92,7 @@ static int open_sockets(void)
 static int set_up_namespace(int programs)
 {
 	return add_interface_pair(INTERFACE, INDEX_THERE, INDEX_HERE, programs) ||
-	       switch_interface_on(1) || switch_interface_on(INDEX_THERE) ||
+	       switch_interface(1, 1) || switch_interface(INDEX_THERE, 1) ||
 	       add_address(INDEX_THERE, ADDRESS_THERE, LINK_PREFIX_LENGTH) ||
 	       own_all_addresses_but(INDEX_THERE, ADDRESS_HERE & ~3u, LINK_PREFIX_LENGTH) ||
 	       open_sockets();
@@ -76,22 +101,52 @@ static int set_up_namespace(int programs)
 void prepare_outside(void)
 {
 	int programs = open("/proc/self/ns/net", O_RDONLY, 0);
-	if (programs < 0 || syscall(__NR_unshare, CLONE_NEWNET))
+	shared =
+	    mmap(0, sizeof(*shared), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	if (programs < 0 || shared == MAP_FAILED || syscall(__NR_unshare, CLONE_NEWNET))
 		return;
 	if (set_up_namespace(programs) || prepare_names())
 		name_socket = -1; // so that serve_names() reports it
 	syscall(__NR_setns, programs, CLONE_NEWNET);
-	if (switch_interface_on(INDEX_HERE) ||
+	if (switch_interface(INDEX_HERE, 1) ||
 	    add_address(INDEX_HERE, ADDRESS_HERE, LINK_PREFIX_LENGTH))
 		name_socket = -1;
 	close(programs);
 }
 
 // Two routes for half of all addresses each: they win against a default route, if there is one.
-static int let_programs_in(void)
+static int let_programs_in(int has_old_routes)
 {
-	return add_route(INDEX_HERE, 0, 1, ADDRESS_THERE) ||
+	if (has_old_routes)
+		switch_interface(INDEX_HERE, 0);
+	return switch_interface(INDEX_HERE, 1) || add_route(INDEX_HERE, 0, 1, ADDRESS_THERE) ||
 	       add_route(INDEX_HERE, 0x80000000u, 1, ADDRESS_THERE);
+}
+
+static void stop_listening(void)
+{
+	for (int i = 0; i < LISTENER_COUNT; i++) {
+		if (shared->is_listening[i])
+			syscall(__NR_shutdown, listeners[i], SHUT_RDWR);
+		shared->is_listening[i] = 0;
+	}
+}
+
+static int listen_on(unsigned short port)
+{
+	int i = 0;
+	while (i < LISTENER_COUNT && shared->ports[i] && shared->ports[i] != port)
+		i++;
+	if (i == LISTENER_COUNT) {
+		errno = EMFILE;
+		return -1;
+	}
+	if ((!shared->ports[i] && bind_to(listeners[i], 0, port)) ||
+	    syscall(__NR_listen, listeners[i], WAITING_CLIENTS))
+		return -1;
+	shared->ports[i] = port;
+	shared->is_listening[i] = 1;
+	return 0;
 }
 
 static int listen_on_ports(int host)
@@ -100,23 +155,43 @@ static int listen_on_ports(int host)
 	if (!read_exactly(host, &count, 1) || count > OUTSIDE_MAX_PORTS ||
 	    !read_exactly(host, bytes, 2 * count))
 		return -1;
+	stop_listening();
 	for (int i = 0; i < count; i++) {
-		if (bind_to(listeners[i], 0, bytes[2 * i] | bytes[2 * i + 1] << 8) ||
-		    syscall(__NR_listen, listeners[i], WAITING_CLIENTS))
+		if (listen_on(bytes[2 * i] | bytes[2 * i + 1] << 8))
 			return -1;
 	}
 	return 0;
 }
 
+// Programs then learn at once that they cannot connect, and any other network works again.
+static void end_service(void)
+{
+	lock_shared();
+	if (shared->server == getpid()) {
+		stop_listening();
+		switch_interface(INDEX_HERE, 0);
+		shared->server = 0;
+	}
+	unlock_shared();
+}
+
 void serve_names(int host)
 {
 	unsigned char answer = 0;
-	if (name_socket < 0)
+	if (name_socket < 0) {
 		answer = ENOSYS;
-	else if (listen_on_ports(host) || let_programs_in())
-		answer = errno ? errno : EINVAL;
+	} else {
+		lock_shared();
+		int is_copy = shared->server;
+		shared->server = getpid();
+		if (listen_on_ports(host) || let_programs_in(is_copy))
+			answer = errno ? errno : EINVAL;
+		unlock_shared();
+	}
 	if (write_all(host, &answer, 1) && !answer)
 		answer_queries(name_socket, host);
+	if (answer != ENOSYS)
+		end_service();
 }
 
 // ---- connections
@@ -124,20 +199,24 @@ void serve_names(int host)
 // Several processes wait at the same time, and one gets the client. Returns -1 if the host leaves.
 static int accept_program(int host)
 {
-	struct pollfd waiting[OUTSIDE_MAX_PORTS + 1];
-	for (int i = 0; i < OUTSIDE_MAX_PORTS; i++)
-		waiting[i] = (struct pollfd){listeners[i], POLLIN, 0};
-	waiting[OUTSIDE_MAX_PORTS] = (struct pollfd){host, POLLIN, 0};
+	struct pollfd waiting[LISTENER_COUNT + 1];
+	for (int i = 0; i < LISTENER_COUNT;
+	     i++) // poll() returns at once for one that is not in use
+		waiting[i] =
+		    (struct pollfd){shared->is_listening[i] ? listeners[i] : -1, POLLIN, 0};
+	waiting[LISTENER_COUNT] = (struct pollfd){host, POLLIN, 0};
 	for (;;) {
-		poll(waiting, OUTSIDE_MAX_PORTS + 1, -1);
-		if (waiting[OUTSIDE_MAX_PORTS].revents)
+		poll(waiting, LISTENER_COUNT + 1, -1);
+		if (waiting[LISTENER_COUNT].revents)
 			return -1;
-		for (int i = 0; i < OUTSIDE_MAX_PORTS; i++) {
+		for (int i = 0; i < LISTENER_COUNT; i++) {
 			int program = -1;
 			if (waiting[i].revents & POLLIN)
 				program = syscall(__NR_accept4, listeners[i], 0, 0, 0);
 			if (program >= 0)
 				return program;
+			if (waiting[i].revents & ~POLLIN)
+				waiting[i].fd = -1; // this one is closed now
 		}
 	}
 }

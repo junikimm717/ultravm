@@ -6,7 +6,8 @@
 // network namespace, given as an open file. All of these return 0 if it worked.
 int add_interface_pair(const char *name, int index_here, int index_there, int there);
 
-int switch_interface_on(int index);
+// Switching it off also removes its routes.
+int switch_interface(int index, int is_on);
 int add_address(int index, unsigned int address, int prefix_length);
 
 // Everything to this network goes through the interface, to the gateway unless that is 0.
