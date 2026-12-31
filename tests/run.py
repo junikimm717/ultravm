@@ -443,8 +443,11 @@ def run_check(number):
     """Returns why the check failed, or None, and how many seconds it took."""
     start = time.monotonic()
     reason = None
+    test = worker["test"]
+    # Of its own, so that checks can choose names without knowing the others
+    test.scratch = pathlib.Path(tempfile.mkdtemp(dir=test.scratch.parent))
     try:
-        CHECKS[number][1](worker["test"])
+        CHECKS[number][1](test)
         if left := wait_until_no_children(5):
             reason = f"left running: {left}"
     except (CheckFailed, OSError, subprocess.SubprocessError) as error:

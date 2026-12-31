@@ -48,7 +48,7 @@ def state_of(test, name):
 
 def switch_off(test, name):
     """End the VM without any warning, like a power failure would."""
-    os.kill(int((test.scratch / f"fvm/{name}.pid").read_text()), signal.SIGKILL)
+    os.kill(int((test.runtime / f"{name}.pid").read_text()), signal.SIGKILL)
     deadline = time.monotonic() + 5
     while state_of(test, name) != ["stopped, kept"] and time.monotonic() < deadline:
         time.sleep(0.01)

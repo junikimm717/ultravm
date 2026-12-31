@@ -62,7 +62,7 @@ def tells_status(test, *options):
 
 
 def pid_of(test, name):
-    return int((test.scratch / "fvm" / f"{name}.pid").read_text())
+    return int((test.runtime / f"{name}.pid").read_text())
 
 
 @check("no more VMs run at once than the limit allows")

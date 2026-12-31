@@ -53,8 +53,8 @@ class FakeHypervisor:
     """Answers "fvm fork" in the place of fastvm, as one could that was taken over."""
 
     def __init__(self, test, name, lie, foreign):
-        self.path = test.scratch / f"fvm/{name}.fork"
-        self.own_layer = (test.scratch / f"fvm/{name}.origin").read_text()
+        self.path = test.runtime / f"{name}.fork"
+        self.own_layer = (test.runtime / f"{name}.origin").read_text()
         self.lie, self.foreign, self.kept = lie, foreign, []
         self.path.unlink()
         self.listener = socket.socket(socket.AF_UNIX)

@@ -78,6 +78,7 @@ class Tester:
         self.images = pathlib.Path(home).resolve() / "images"
         # Names of running VMs live here: ours must not clash with the user's.
         os.environ["XDG_RUNTIME_DIR"] = str(self.scratch)
+        self.runtime = self.scratch / "fvm"  # what fvm keeps there
         # The user's limits must not hold up the tests, nor the other way round.
         os.environ["XDG_CONFIG_HOME"] = str(self.scratch / "config")
 
