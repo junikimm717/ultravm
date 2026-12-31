@@ -363,12 +363,15 @@ static void load_silently(void)
 	load();
 }
 
+// Of all processes together, also on slow computers. The bugs in mutants.py need up to 2600.
+#define MIN_CASES 8000
+
 // Each process has files of its own. Returns its exit status.
 static int try_cases(int process, int process_count, int seconds)
 {
 	uint64_t end = monotonic_ns() + seconds * 1000000000ull, loaded = 0, number = process;
 	create_files();
-	for (; monotonic_ns() < end; number += process_count) {
+	for (; number < MIN_CASES || monotonic_ns() < end; number += process_count) {
 		int status;
 		damage(files.layer, number, false);
 		pid_t child = CHECK(fork());

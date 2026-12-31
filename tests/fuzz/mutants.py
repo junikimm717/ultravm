@@ -459,7 +459,7 @@ def notices(test: str, mutant: Mutant, directory: Path) -> bool:
         result = subprocess.run([directory / test], capture_output=True, text=True, timeout=1200)
         return result.returncode != 0 or OPEN_ADDRESSES not in result.stdout
     try:
-        return subprocess.run([directory / test], capture_output=True, timeout=60).returncode != 0
+        return subprocess.run([directory / test], capture_output=True, timeout=300).returncode != 0
     except subprocess.TimeoutExpired:
         return True  # some bugs let it wait forever
 
