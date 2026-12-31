@@ -287,7 +287,8 @@ def expect_all_different(numbers, count):
     expect(len(set(numbers)), count, "different random numbers")
 
 
-@check("memory that was recorded is loaded before the VM runs")
+# Alone, because there is little time to record, and on a busy computer the VM does not get far
+@check("memory that was recorded is loaded before the VM runs", alone=True)
 def check_memory_that_was_recorded_is_loaded_before(test):
     snapshot = test.scratch / "small.snap"
     options = ["-p", 2, "-m", 512, "-s", snapshot]
@@ -323,7 +324,8 @@ def check_memory_that_was_freed_is_not_in(test):
         raise CheckFailed(f"{found} of {40 * 256} pages are still there")
 
 
-@check("a snapshot is merged into huge pages in the host's memory")
+# Alone, because the only number that Linux has for this is for the whole computer
+@check("a snapshot is merged into huge pages in the host's memory", alone=True)
 def check_a_snapshot_is_merged_into_huge_pages(test):
     def huge_pages():
         with open("/proc/meminfo") as file:
@@ -365,6 +367,7 @@ def check_what_a_start_needs_is_requested(test):
             os.fsync(file.fileno())
             os.posix_fadvise(file.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
         expect(is_requested(), True, "whether it is requested from the disk")
+        snapshot.read_bytes()  # the VM did not wait for all of it
         expect(is_requested(), False, "whether it is requested although it is in memory")
         expect(test.fvm("run", snapshot, "--", "echo", "ok").stdout, "ok")
     finally:

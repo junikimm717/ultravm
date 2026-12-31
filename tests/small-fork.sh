@@ -9,14 +9,35 @@
 set -euo pipefail
 
 fvm=$1/fvm
+
+# This file system is in memory, where a VM needs space even to read an empty part of a file, and
+# dies if there is none. So its files must not have empty parts where it may look.
+fill_holes() {
+    python3 - "$1" <<'EOF'
+import os, sys
+CHUNK = 2 << 20 # a VM only uses the file for chunks that have some data
+with open(sys.argv[1], "r+b") as file:
+    position, size = 0, os.path.getsize(file.name)
+    while position < size:
+        try:
+            start = os.lseek(file.fileno(), position, os.SEEK_DATA) // CHUNK * CHUNK
+        except OSError: # no data behind this
+            break
+        content = os.pread(file.fileno(), CHUNK, start)
+        position = start + os.pwrite(file.fileno(), content, start)
+EOF
+}
+
 mkdir "$SMALL_HOME"
-mount -t tmpfs -o size=1200M small "$SMALL_HOME"
+mount -t tmpfs -o size=1500M small "$SMALL_HOME"
 export FVM_HOME=$SMALL_HOME XDG_RUNTIME_DIR=$SMALL_HOME/run
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 mkdir "$FVM_HOME/images"
-cp --sparse=always "$IMAGE_DISK" "$FVM_HOME/images/small.ext4"
+cp --sparse=never "$IMAGE_DISK" "$FVM_HOME/images/small.ext4"
 cp "${IMAGE_DISK%.ext4}.recipe" "$FVM_HOME/images/small.recipe"
 
+"$fvm" run small -- true >&2 # makes the snapshot
+fill_holes "$FVM_HOME"/images/*.snap
 "$fvm" start small vm >&2
 "$fvm" exec vm -- sh -c '
     head -c 60M /dev/urandom >/dev/shm/data
