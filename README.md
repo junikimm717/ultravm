@@ -28,14 +28,14 @@ Ubuntu, or get it from [passt.top](https://passt.top).
 
 Download the [latest release](https://github.com/junikimm717/ultravm/releases/latest), and install it into `~/.local`. This needs no root:
 
-    curl -LO https://github.com/junikimm717/ultravm/releases/download/v0.1.0/fvm-0.1.0-x86_64.tar.zst
-    tar xf fvm-0.1.0-x86_64.tar.zst
-    fvm-0.1.0-x86_64/install.sh
+    curl -LO https://github.com/junikimm717/ultravm/releases/download/v0.2.0/fvm-0.2.0-x86_64.tar.zst
+    tar xf fvm-0.2.0-x86_64.tar.zst
+    fvm-0.2.0-x86_64/install.sh
 
 If something is missing, such as access to `/dev/kvm` or a permission that Ubuntu requires, it says what to do. Then make the image `dev`,
 which has Debian with C and C++ compilers, Python and Node.js. This downloads packages, and takes a minute or two:
 
-    fvm image build dev fvm-0.1.0-x86_64/images/dev
+    fvm image build dev fvm-0.2.0-x86_64/images/dev
 
 To install elsewhere, uninstall, or build all of it yourself, including the Linux kernel, see [building](docs/building.md).
 
