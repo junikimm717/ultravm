@@ -63,6 +63,44 @@ The disk grows when the VM needs more, whatever `size` the image's recipe gives,
 the last tenth of your disk free, or 10 GB of a big one. For untrusted code, set a limit at each start:
 `fvm start -q 20000 box` allows 20000 MiB at most.
 
+### Branch off from a running one
+
+Say an agent has installed everything and built the project, and now wants to try two ways to fix a bug. `fvm fork` makes two more VMs
+that go on from exactly there, with the same files, memory and running programs:
+
+    fvm start dev work
+    fvm exec work -- ./build-everything.sh
+    fvm fork work fix-a fix-b
+    fvm exec fix-a -- ...                             # nobody else notices what happens in here
+
+The original goes on, and stands still for about a millisecond. A copy can be forked again, any number of times.
+
+`fvm checkpoint` keeps such a point under a name, also after you have stopped the VM or restarted the computer. Use it like an image:
+
+    fvm checkpoint work built
+    fvm start built fix-c
+    fvm run built -- ./test.sh
+    fvm rm built
+
+`fvm tree` shows what comes from what:
+
+    dev  (image)
+    └─ work  (running)
+       ├─ built  (checkpoint, 5 minutes ago, 222 MB)
+       │  └─ fix-c  (running)
+       ├─ fix-a  (running)
+       └─ fix-b  (running)
+
+What to know about it:
+
+- Programs in the background go on in the copies. A command that somebody runs with `fvm exec` at that moment ends there, and so do
+  network connections.
+- Copies made with `fvm fork` may do what the original may, such as reach the internet, unless you give other options. VMs started from a
+  checkpoint get the options that you give, like those from an image.
+- A checkpoint contains the memory of the VM, and with it all passwords and keys that programs were using.
+- A checkpoint works until you update `fvm`, and only on this computer. To keep the files for longer, make an image with `fvm save`.
+- VMs with a disk of their own (`--keep`) cannot be copied like this.
+
 ## Network
 
 | Option | What the VM can reach |

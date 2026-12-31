@@ -7,8 +7,9 @@ For people deciding whether to trust this with hostile code, and for contributor
 The attacker controls everything inside the VM, including its kernel. The goal is that this gives them nothing on the host:
 no files, no other processes, no network beyond what you allowed.
 
-Trusted are the host's Linux with KVM, `passt`, the guest kernel file, and **snapshots**. A snapshot names the
-files to open as disks, so only use those that this computer has made. `fvm image import` never takes one from others.
+Trusted are the host's Linux with KVM, `passt`, and the guest kernel file. **Snapshots** are checked when they are loaded, but only use
+those that this computer has made: they name the files to open as disks, unless `fastvm` is told with `-d`, as `fvm` does.
+`fvm image import` never takes one from others.
 
 The disk of an image may contain anything, also a manipulated file system, for example after `fvm save`. It is only used inside
 VMs. The exception is `fvm image export`, which reads it with `e2fsck` and `e2image` on the host, so do not export images that you
@@ -102,6 +103,27 @@ programs.
 A VM also tells the host which of its memory is free, and `fastvm` returns that to the host. It checks that this is the VM's own memory. A hostile
 VM can only throw away what is in its own memory with that.
 
+## Copies of a running VM
+
+`fvm fork` and `fvm checkpoint` have `fastvm` write a file from which other VMs start. If a guest has broken out of its VM and taken over
+its `fastvm`, that file can contain anything. It should not get more through its copies than it has:
+
+- **The file does not say which other files belong to it.** `fvm` keeps its own record of that. When `fastvm` reports which older files are
+  needed, `fvm` only accepts those that it has given to this VM before.
+- **Everything in it is checked when it is loaded,** before anything uses it. That happens before the sandbox is complete, so this code is tested with
+  damaged files (`make fuzz`). The copy gets the amount of memory and the number of processors that the first VM had, and never virtualization.
+- **It cannot be changed later.** Copies read their memory from the file for as long as they run. So `fastvm` has to close it for
+  writing, and `fvm` asks Linux whether that is true before it uses the file.
+- **It cannot fill up your disk.** Linux limits its size to what the VM can have in memory and on its disk. But each fork and checkpoint takes space.
+
+What remains:
+
+- **A copy is as trustworthy as its original.** Whoever controls the original decides what runs in the copy. If you give the copy more
+  permissions, such as `-n user`, you give them to the code that ran in the original.
+- **Copies share secrets.** What was in the memory of the original is in all copies, and in the file: passwords, keys, and random numbers
+  that running programs have already drawn.
+- A VM from `fvm start` can be copied at any time, so its `fastvm` may use a few more system calls than that of `fvm run`: about 25.
+
 ## Network
 
 Without `-n`, the VM is not connected to anything. With `-n user` it can reach public IPv4 addresses, and look up names. The
@@ -180,10 +202,12 @@ host with the agent in the VM:
 | What | How | Command |
 |---|---|---|
 | Hostile guest | Generated input drives all device registers, queues and memory, and hostile network data comes from the other side, while tools watch for memory errors. In one mode a second processor changes the data at the same time | `make fuzz` |
-| Would that find bugs? | 23 known bugs are planted one at a time, to see whether the fuzzer finds them | [`tests/fuzz/mutants.py`](../tests/fuzz/mutants.py) |
+| Would that find bugs? | 25 known bugs are planted one at a time, to see whether the fuzzer finds them | [`tests/fuzz/mutants.py`](../tests/fuzz/mutants.py) |
 | Rules for direct connections | 16 checks of what must hold although nothing crashes otherwise, such as limits and separation. 17 broken versions must be noticed | `make test-policy` |
 | System call filter | The real filter is evaluated for every 32-bit call number and every device command (ioctl) | `make test-policy` |
 | Network rules | The real check runs for every IPv4 address, and for crafted packets. 7 weakened versions of the rules must be noticed | `make test-policy` |
+| Damaged snapshots | Good files with a few numbers changed are loaded, thousands of times per second, while tools watch for memory errors, and each VM is checked for what it got. 10 broken versions of the checks must be noticed | `make fuzz`, `make test-policy` |
+| Copies of a running VM | A program rewrites and checks its memory and files all the time while its VM is forked. A stand-in for a `fastvm` that was taken over names other files, or keeps the file open | `make test` |
 | Allowed servers | Allowed and forbidden names, ports and addresses are tried from a VM, with real sites on the internet. The messages between the VM and the gatekeeper have not been tested with generated input | `make test` |
 | Hypervisor taken over | A special build of `fastvm` tries 16 forbidden things, such as opening a file or starting a program, from two different threads. Each must end the process. With the system call filter off, the other layers have to stop a selection of them | `make test` and [`tests/sandbox/`](../tests/sandbox/) |
 | Nothing runs before the sandbox | Threads must do nothing until `fastvm` releases them, which it does right after switching on the system call filter. The test covers the waiting, not the order in `main.c` | `make test` |

@@ -53,6 +53,12 @@ To install elsewhere, uninstall, or build all of it yourself, including the Linu
     fvm forward box 8080                                  # 127.0.0.1:8080 now leads into the VM
     fvm stop box
 
+**Try several things from the same point.** This copies a running VM, with its memory and programs, and takes milliseconds:
+
+    fvm fork box try-a try-b                              # two more, that go on from where box is
+    fvm checkpoint box installed                          # or keep that point, and start from it later:
+    fvm start installed try-c
+
 **Run a hundred at once** and collect the results:
 
     ultravm run --count 100 --results tries -i . dev -- ./try.sh {}

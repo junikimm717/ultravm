@@ -87,6 +87,28 @@ if services take long to start: a server in the foreground of `/etc/rc.local` ad
 Whatever a program has written with `fsync` is on the computer's disk, so databases are as safe as elsewhere. Two VMs with the same
 disk would destroy it as well. That is why `fastvm` locks each disk that it writes to, and `fvm` cannot start the VM twice.
 
+## Copying a running VM
+
+`fvm fork` and `fvm checkpoint` save a VM while it goes on. The file only has what has changed since the VM was started. For the rest, the
+copy uses the same files as the original: the snapshot of the image, and what was saved before. Such a file is called a layer.
+
+1. `fvm` creates the file and hands it to `fastvm`. The agent in the VM asks the VM's kernel to begin.
+2. The kernel tells `fastvm` which memory is free. That is often most of what has changed, because programs leave a lot behind when they end, and it
+   is not saved.
+3. While the VM is running, `fastvm` saves what has changed. KVM records what the VM writes to meanwhile, and that is saved again.
+4. All processors of the VM stop. The last changes, usually less than 2 MB, are copied to a buffer, together with the state of the processors and devices.
+   This takes about 0.1 ms, and longer if programs write to a lot of memory at that moment.
+5. The VM goes on, and `fastvm` writes the buffer to the file. Copies can start.
+
+Recording what a VM writes to makes it slower, so that is only on during these steps. When a VM is saved again, its memory is compared with the
+last file, and only the differences are stored. After 63 layers, the next one takes the place of all of them, except for the image.
+
+The files are in `layers/` next to the images. Each VM has a lock on those that it uses. `fvm` deletes a file when nobody has a lock on it, no checkpoint
+is called by it, and no other file is based on it.
+
+The copy gets new random numbers and the current time, like every VM (see [below](#why-copies-of-a-vm-do-not-get-in-each-others-way)). But programs
+that were running go on with what they have in memory. If one has already created a key or a random number, all copies have the same.
+
 ## Images and snapshots
 
 An image is a disk that works on any computer. A snapshot is the memory and processor state of a VM that was started from

@@ -60,6 +60,19 @@ This runs one job for each line of `ideas.txt`, each in a new VM. DIR must not e
 `DIR/0007/err`, its files from `-o` in `DIR/0007/files`. The exit status is 0 if all succeeded and 1 if not. Nothing has to be
 cleaned up except for DIR. To end it early: `ultravm stop DIR`. [More](swarms.md).
 
+## Go back, or try several ways from one point
+
+Before you do something that may break what works, or that has several ways, keep the point where you are. It takes milliseconds, and
+includes the memory and the programs that are running:
+
+    fvm checkpoint NAME before-upgrade         # NAME goes on
+    fvm start before-upgrade NAME-2            # as often as you like: a VM that is exactly there again
+    fvm fork NAME try-a try-b                  # or two copies that go on from now, without a name for the point
+    fvm tree                                   # what comes from what
+
+Commands that are running with `fvm exec` at that moment end in the copies. The copies share all random numbers, keys and logins that
+programs already had in memory. Delete checkpoints with `fvm rm` and stop the copies when nobody needs them any more.
+
 ## Make an image
 
 Do this if you need packages more than once: a VM starts in milliseconds with everything installed. Create a directory with two

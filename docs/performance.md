@@ -195,6 +195,33 @@ What we tried and did not keep:
   instead of 128 ms. But the VMs no longer shared it: each needed 114 instead of 26 MB, and 24 at a time were slower.
 - **Reading the whole file, or storing it without compression:** no difference.
 
+## Copying a running VM
+
+Measured on the laptop, with a VM of 1 GB in which a web server ran and 200 MB of files were in memory. Its files were in the
+computer's memory, unless it says otherwise.
+
+| | |
+|---|---|
+| All processors of the VM stand still | 0.1 ms; 0.6 to 0.8 ms, and rarely up to 6 ms, while programs rewrite memory all the time |
+| `fvm fork a b`, until `b` has run its first command | 35 ms, and 25 ms without the 200 MB |
+| 8 copies at once | 46 ms |
+| 32 copies at once | 101 ms |
+| `fvm checkpoint`, until it would survive a power failure | 38 ms, and 122 ms the first time |
+| `fvm start` from a checkpoint | 7 ms, as from an image |
+| `fvm run` from a checkpoint that has to be read from the SSD | 20 ms, and 13 ms for the image |
+
+The first run of a program in a copy is 10 to 20 % slower than in the original, because the copy still has to get each page of memory that it uses.
+A VM is not slower for being able to be copied.
+
+What made it fast:
+
+- **Leaving out free memory.** In a VM that had just built a project, 815 of the 984 MB that had changed belonged to programs that had ended.
+- **Copying while the VM runs.** Copying everything while it stood still took 40 ms.
+- **Comparing with the last file.** A second copy then takes 9 MB instead of 200.
+
+What did not help: having KVM record all the time what changes makes the VM 38 % slower. Loading all changed memory before a copy
+starts costs 170 MB for each, and made its first program at most 8 % faster.
+
 ## Once a program runs
 
 A program computes as fast in a VM as outside of it. To see that, it has to be the same program: Debian's Node.js 18 takes 45 ms to start,

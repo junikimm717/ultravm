@@ -29,6 +29,8 @@ process. `disk.ext4` is a file with an ext4 file system, without partitions. **T
 | `-l FD` | Keep this open file descriptor until the VM has ended. With a lock on it, others can tell that the VM is there. `fvm` uses it to [count VMs](many-vms.md#how-it-works), and to keep images that are in use. Can be given twice |
 | `-s FILE` | Allow the guest to save a snapshot there |
 | `-r FILE` | Start from a snapshot. Not together with `-k`, `-i`, `-a` or `-s` |
+| `-r FILE -L OLDER` | The snapshot only has what has changed since `OLDER`. Repeat `-L` for all files that it is based on, the oldest first. Then `-d` is needed, too |
+| `-F listenfd:N` | With `-r`: let other programs save the VM while it runs, through this listening socket. [`fork_control.h`](../src/vmm/fork_control.h) describes how. `fvm` does all this for you |
 | `-r FILE -W MS` | Record in the snapshot which memory the VM uses in its first MS milliseconds, and end. The VM has to run at least that long. Later copies [load it at once](performance.md#loading-memory-at-once), which makes them start faster |
 | `-c N` | Bind the virtual processors to the host's processors N, N+1, and so on |
 | `-S MODE` | The [sandbox](security.md#the-sandbox): `on` (default), `no-userns` or `off` |
