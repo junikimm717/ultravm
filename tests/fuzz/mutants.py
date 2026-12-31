@@ -152,6 +152,18 @@ DEVICE_MUTANTS = [
         "\tif (vsock.reset_count < 4096)\n\t\tvsock.resets[",
     ),
     Mutant(
+        "free memory: blocks outside of RAM",
+        "changes.c",
+        "\t\tif (!block)\n\t\t\tcontinue;\n",
+        "\t\tif (!block)\n\t\t\tblock = guest_memory.base + page * PAGE_SIZE;\n",
+    ),
+    Mutant(
+        "free memory: place of the list unchecked",
+        "changes.c",
+        "list = guest_pointer(address, (1 + (uint64_t)count) * sizeof(*list));",
+        "",
+    ),
+    Mutant(
         "registers: queue number unchecked",
         "virtio_mmio.c",
         "if (device->selected_queue >= queue_count(device))\n\t\treturn;",
@@ -307,6 +319,45 @@ EGRESS_MUTANTS = [
 ]
 
 
+SNAPSHOT_MUTANTS = [
+    Mutant("lists of CPUs too long", "snapshot_file.c", "if (!vcpus_are_possible())", "if (0)"),
+    Mutant("another amount of memory", "layers.c", "first.ram_size != start->ram_size ||", ""),
+    Mutant("another number of CPUs", "layers.c", "|| first.vcpu_count != start->vcpu_count)", ")"),
+    Mutant("another number of layers", "layers.c", "if (table->count != older_count)", "if (0)"),
+    Mutant(
+        "too many disk blocks",
+        "layers.c",
+        "if (snapshot.header->disk_block_count > MAX_DISK_BLOCKS)",
+        "if (0)",
+    ),
+    Mutant(
+        "layer that does not exist",
+        "layers.c",
+        "if (layer < 1 || (uint32_t)layer > layers.table.count)",
+        "if (0)",
+    ),
+    Mutant(
+        "page outside of the memory",
+        "layers.c",
+        "else if (page >= guest_memory.size / PAGE_SIZE)",
+        "else if (0)",
+    ),
+    Mutant(
+        "disk bigger than its file",
+        "snapshot_restore.c",
+        "if (device->disk.sectors > (uint64_t)identity.size / SECTOR_SIZE)",
+        "if (0)",
+    ),
+    Mutant(
+        "disks chosen by the snapshot",
+        "snapshot_restore.c",
+        "return connections->disks[number];",
+        "return NULL;",
+    ),
+    Mutant("queue too long", "saved_devices.c", "saved->queues[i].size > QUEUE_SIZE ||", ""),
+]
+
+
 def plant(mutant: Mutant, directory: Path) -> Path:
     """Copy the sources to a directory, with the bug. Returns their new place."""
     sources = directory / "vmm"
@@ -429,7 +480,9 @@ def test_checks(test: str, all_mutants: list[Mutant], name_part: str, work: Path
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("test", choices=["devices", "vsock", "egress"], help="which test to check")
+    parser.add_argument(
+        "test", choices=["devices", "vsock", "snapshot", "egress"], help="which test to check"
+    )
     parser.add_argument("--only", default="", metavar="TEXT", help="bugs with this in their name")
     parser.add_argument("--seconds", type=int, default=40, help="how long each fuzzer runs")
     arguments = parser.parse_args()
@@ -438,6 +491,8 @@ def main() -> None:
             is_good = test_devices(arguments.only, arguments.seconds, Path(work))
         elif arguments.test == "vsock":
             is_good = test_checks("vsock", DIRECT_MUTANTS, arguments.only, Path(work))
+        elif arguments.test == "snapshot":
+            is_good = test_checks("snapshot", SNAPSHOT_MUTANTS, arguments.only, Path(work))
         else:
             is_good = test_checks("egress", EGRESS_MUTANTS, arguments.only, Path(work))
     sys.exit(0 if is_good else 1)

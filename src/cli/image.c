@@ -174,6 +174,22 @@ static bool hold_image(const char *id)
 	return !flock(image_lock, LOCK_SH) && !access(find_files(IMAGE_DIRECTORY, id)->disk, F_OK);
 }
 
+bool is_image(const char *name)
+{
+	char id[ID_LENGTH + 1];
+	return is_snapshot_file(name) || is_id(name) || read_name(name, id);
+}
+
+const char *disk_of_snapshot(const char *snapshot)
+{
+	static char disk[PATH_MAX];
+	const char *extension = strrchr(snapshot, '.');
+	if (!extension || strcmp(extension, ".snap"))
+		return NULL;
+	snprintf(disk, sizeof(disk), "%.*s.ext4", (int)(extension - snapshot), snapshot);
+	return access(disk, R_OK) ? NULL : disk;
+}
+
 int image_lock_fd(void)
 {
 	return image_lock;

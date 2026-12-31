@@ -91,9 +91,10 @@ static void restore_devices(const struct options *options)
 static void prepare_clone(const struct options *options)
 {
 	snapshot_open(options->snapshot_to_restore, training.duration_ms);
+	layers_open(options->snapshot_to_restore, options->older_layers,
+		    options->older_layer_count);
 	working_set_request(); // as early as possible: it continues in the background
 	guest_memory_allocate(snapshot.header->start.ram_size);
-	layers_open(options->snapshot_to_restore);
 	snapshot_map_ram();
 	layers_avoid_huge_pages();
 	if (options->fork_socket) {
@@ -108,8 +109,8 @@ static void prepare_clone(const struct options *options)
 	}
 	restore_devices(options);
 	layers_close();
-	if (options->fork_socket)
-		layers_prepare_saving();
+	if (options->fork_socket && !layers_prepare_saving())
+		fork_control_refuse();
 }
 
 static void start_threads(void)

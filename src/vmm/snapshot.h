@@ -3,12 +3,16 @@
 //
 // The file is sparse. It contains struct snapshot_header, then a struct saved_vcpu for each vCPU,
 // then guest RAM at SNAPSHOT_RAM_OFFSET. Clones map RAM and disks privately, so they share the
-// pages that they do not modify. A snapshot is as trusted as a kernel image: it says which files to
-// open as disks. It only works with the build of fastvm that wrote it, on the same CPU model.
+// pages that they do not modify. It only works with the build of fastvm that wrote it, on the same
+// CPU model.
+//
+// The guest may have taken over the fastvm that wrote it. So everything in a snapshot is checked
+// before use. It also says which files to open as disks. Whoever does not trust it has to name
+// them on the command line, with -d.
 #pragma once
 #include "guest_memory.h"
+#include "saved_devices.h"
 #include "snapshot_start.h"
-#include "uart.h"
 #include "virtio.h"
 #include "vm.h"
 
@@ -44,9 +48,14 @@ struct saved_vcpu {
 	struct cpuid_list cpuid;
 };
 
+// To notice when a file is not the same any more
+struct file_identity {
+	int64_t size, modified_sec, modified_nsec;
+};
+
 struct saved_disk {
 	char path[PATH_MAX];
-	int64_t size, modified_sec, modified_nsec; // to notice when the file has changed
+	struct file_identity identity;
 };
 
 // Consecutive pages that clones use when they start. A run does not cross a multiple of
@@ -61,19 +70,13 @@ struct page_run {
 struct snapshot_header {
 	struct snapshot_start start;
 	uint64_t tsc, tsc_khz;
-	int vcpu_count;
 	struct kvm_clock_data clock;
 	struct kvm_irqchip irqchips[3];
-	struct device_table devices;
+	struct saved_devices devices;
 	struct saved_disk disks[MAX_DEVICES]; // same index as in the table of devices
-	struct uart_registers uart;
-	uint8_t cmos_index;
-	bool channel_port_ready, channel_may_accept;
-	bool has_layers; // it only contains changes, see layers.h
+	uint32_t has_layers;                  // it only contains changes, see layers.h
 	uint64_t disk_block_count;
 	uint64_t loose_offset, loose_page_count; // single pages: their contents, then their numbers
-	// Direct connections that were open. They do not exist in the copies
-	uint32_t open_ports[64], open_port_count, next_host_port;
 	struct cpuid_list host_cpuid;
 	uint8_t chunk_present[MAX_CHUNKS / 8]; // one bit each; the others are all zero
 	// The working set, filled in by a training run (-W). Last because it is big and usually
@@ -86,6 +89,7 @@ struct snapshot {
 	int fd;                // the file that is being written, or -1
 	atomic_bool requested; // the guest has asked for it to be saved
 	atomic_bool is_saving; // a vCPU is doing that
+	int write_error;       // an error number, or 0
 	struct snapshot_header *header;
 	struct saved_vcpu *vcpus;
 };
@@ -95,9 +99,13 @@ extern struct snapshot snapshot;
 
 void snapshot_allocate_header(void);
 void snapshot_allocate_vcpus(void);
+
+// If this fails, such as when the host's disk is full, it notes that in snapshot.write_error. All
+// further calls then do nothing, so it is enough to look at the end.
 void snapshot_write(const void *data, size_t size, uint64_t offset);
 bool snapshot_has_chunk(uint64_t chunk);
-void snapshot_mark_valid(void); // write the magic number, last of all
+struct file_identity identity_of_file(int fd);
+bool is_same_file(const struct file_identity *a, const struct file_identity *b);
 void snapshot_open(const char *path, bool writable);
 uint64_t ram_chunk_count(void);
 
@@ -124,7 +132,8 @@ void snapshot_write_header(void);
 // ---- restoring (snapshot_restore.c)
 
 struct restored_connections {
-	char *const *disks; // replace the paths in the snapshot, in the same order
+	// In the order of the snapshot. Without any, its own paths are used
+	char *const *disks;
 	int disk_count;
 	char *network;       // as for -n, or null
 	const char *channel; // as for -x, or null

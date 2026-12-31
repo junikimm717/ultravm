@@ -79,9 +79,6 @@ extern struct device_table devices;
 struct virtio_device *virtio_add_device(int type, uint64_t features);
 bool virtio_has_thread(const struct virtio_device *device);
 
-// (Re)create what a device needs on the host. The thread sees a wake-up right away if `awake`.
-void virtio_init_host_side(struct virtio_device *device, bool awake);
-
 void virtio_read_register(struct virtio_device *device, uint32_t offset, uint8_t data[8],
 			  uint32_t length);
 void virtio_write_register(struct virtio_device *device, uint32_t offset, const uint8_t data[8],

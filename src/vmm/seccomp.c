@@ -26,6 +26,7 @@
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <termios.h>
+#include <unistd.h>
 
 // Their definitions need struct termios2, whose header conflicts with <termios.h>
 #undef TCGETS2
@@ -161,6 +162,16 @@ static void allow_returning_memory(struct syscall_filter *filter)
 	add_kill(filter);
 }
 
+// Without this check, it could end other programs of the user on hosts with an old Landlock.
+static void allow_signals_to_ourselves(struct syscall_filter *filter)
+{
+	add_instruction(filter, BPF_JMP | BPF_JEQ | BPF_K, SYS_tgkill, 0, 4);
+	LOAD_FIELD(filter, args[0]);
+	add_instruction(filter, BPF_JMP | BPF_JEQ | BPF_K, getpid(), 0, 1);
+	add_allow(filter);
+	add_kill(filter);
+}
+
 // What malloc() and stdio need
 static void allow_c_library_calls(struct syscall_filter *filter)
 {
@@ -195,8 +206,10 @@ void build_syscall_filter(struct syscall_filter *filter)
 		allow_if(filter, SYS_pread64);
 	if (can_fork)
 		ALLOW_EACH(filter, SYS_recvmsg, SYS_getrandom, SYS_poll, SYS_accept4, SYS_close);
-	if (profiler.interval_us || may_save_snapshot)
-		ALLOW_EACH(filter, SYS_tgkill, SYS_getpid, SYS_rt_sigprocmask, SYS_rt_sigreturn);
+	if (profiler.interval_us || may_save_snapshot) {
+		ALLOW_EACH(filter, SYS_getpid, SYS_rt_sigprocmask, SYS_rt_sigreturn);
+		allow_signals_to_ourselves(filter);
+	}
 	allow_returning_memory(filter);
 	if (verbose || profiler.interval_us)
 		allow_c_library_calls(filter);

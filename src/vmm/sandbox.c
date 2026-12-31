@@ -20,6 +20,7 @@
 #include <linux/filter.h>
 #include <linux/seccomp.h>
 #include <sched.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mount.h>
@@ -127,6 +128,15 @@ static void enter_empty_namespaces(void)
 	CHECK(chdir("/"));
 }
 
+// All that this VM can write to files is what it is saved to. It must not fill up the disk.
+static void limit_files(void)
+{
+	const uint64_t size = layers_biggest_file();
+	const struct rlimit limit = {size, size};
+	signal(SIGXFSZ, SIG_IGN); // writing then fails with an error instead
+	CHECK(setrlimit(RLIMIT_FSIZE, &limit));
+}
+
 static void drop_privileges(void)
 {
 	struct __user_cap_header_struct header = {_LINUX_CAPABILITY_VERSION_3, 0};
@@ -143,6 +153,8 @@ void sandbox_enter(enum sandbox_mode mode)
 	close_other_fds();
 	struct rlimit no_core_dump = {0, 0}; // it would contain the guest's memory
 	CHECK(setrlimit(RLIMIT_CORE, &no_core_dump));
+	if (fork_control.listen_fd >= 0)
+		limit_files();
 	if (mode == SANDBOX_ON)
 		enter_empty_namespaces();
 	drop_privileges();

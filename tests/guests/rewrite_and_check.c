@@ -1,138 +1,178 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Rewrites memory and a file all the time, and checks everything before it overwrites it. If a copy
-// of a running VM misses a single page, this program notices.
-#define _GNU_SOURCE
-#include <fcntl.h>
-#include <pthread.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/mman.h>
-#include <unistd.h>
-static volatile uint64_t steps[8];
-static volatile int bad;
-static void fail(const char *w, uint64_t a, uint64_t b, uint64_t c)
+// Rewrites memory and files all the time, and checks everything before it is overwritten. If a copy
+// of a running VM misses a single page, or gets an old one, this program notices.
+//
+// Five processes do that in different ways. The file /dev/shm/steps says how far each one is, and
+// /dev/shm/problem what was wrong. The numbers are different in every page and every time.
+#include <linux/fcntl.h>
+#include <linux/mman.h>
+
+#define PAGE 4096
+#define NUMBERS 512 // in a page
+#define SHARED (MAP_SHARED | MAP_ANONYMOUS)
+#define OWN (MAP_PRIVATE | MAP_ANONYMOUS)
+#define BLOCK_PAGES 8
+#define BLOCK (BLOCK_PAGES * PAGE)
+#define FILE_BLOCKS 509ul
+#define TASK_COUNT 5
+#define CLEARED ~0ul
+
+static volatile unsigned long *steps; // of each task
+
+static void report_problem(const char *what, unsigned long step, unsigned long found)
 {
-	bad = 1;
-	FILE *f = fopen("/dev/shm/bad", "a");
-	fprintf(f, "%s: %lx %lx %lx\n", w, a, b, c);
-	fclose(f);
+	int fd = open("/dev/shm/problem", O_WRONLY | O_CREAT | O_APPEND, 0600);
+	dprintf(fd, "%s, step %lu, found %lx\n", what, step, found);
+	close(fd);
+	exit(1);
 }
-static void fill(uint64_t *p, uint64_t v)
+
+static void *map(unsigned long size, int kind)
 {
-	for (int i = 0; i < 512; i++)
-		p[i] = v * 0x9e3779b97f4a7c15ull + i;
+	void *memory = mmap(0, size, PROT_READ | PROT_WRITE, kind, -1, 0);
+	if (memory == MAP_FAILED)
+		report_problem("not enough memory", size, errno);
+	return memory;
 }
-static int is(uint64_t *p, uint64_t v)
+
+static void fill(unsigned long *page, unsigned long value)
 {
-	for (int i = 0; i < 512; i++)
-		if (p[i] != v * 0x9e3779b97f4a7c15ull + i)
-			return 0;
-	return 1;
+	for (int i = 0; i < NUMBERS; i++)
+		page[i] = value == CLEARED ? 0 : value * 0x9e3779b97f4a7c15ul + i;
 }
-static void *memory(void *a)
-{ // every page has the number of its last write. Order: jumping, so that chunks are partly dirty
-	long id = (long)a;
-	uint64_t N = id ? 4096 * 4 : 1024;
-	uint64_t *m = mmap(0, N * 4096, 3, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-	for (uint64_t n = 0;; n++) {
-		uint64_t pg = n % N * 1237 % N;
-		uint64_t *p = m + pg * 512;
-		if (n >= N ? !is(p, n - N) : p[7] != 0)
-			fail(id ? "memory" : "small memory", n, p[0], pg);
-		fill(p, n);
-		steps[id] = n;
-		if (id)
-			for (volatile int k = 0; k < 300; k++)
-				;
+
+static void check(const unsigned long *page, unsigned long value, const char *what)
+{
+	for (int i = 0; i < NUMBERS; i++)
+		if (page[i] != (value == CLEARED ? 0 : value * 0x9e3779b97f4a7c15ul + i))
+			report_problem(what, value, page[i]);
+}
+
+// Every second time, the page is cleared instead. A copy must not have what was there before.
+static unsigned long value_for(unsigned long step, unsigned long page_count)
+{
+	return step / page_count % 2 ? CLEARED : step;
+}
+
+// Jumps, so that each 2 MB of memory have pages that have changed and others that have not.
+static void rewrite_memory(int task, unsigned long page_count, const char *what)
+{
+	unsigned long *memory = map(page_count * PAGE, OWN);
+	for (unsigned long step = 0;; step++) {
+		unsigned long *page = memory + step * 1237 % page_count * NUMBERS;
+		if (step >= page_count)
+			check(page, value_for(step - page_count, page_count), what);
+		fill(page, value_for(step, page_count));
+		steps[task] = step;
 	}
 }
-static void *churn(void *a)
+
+// Takes memory from Linux and gives it back. New memory has to be zero.
+static void replace_memory(int task)
 {
-	long id = (long)a;
-	for (uint64_t n = 0;; n++) {
-		size_t s = (1 + n % 9) * 300 << 12;
-		uint64_t *m = mmap(0, s, 3, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-		for (size_t i = 0; i < s / 4096; i++) {
-			if (m[i * 512 + 9])
-				fail("new memory is not zero", n, i, m[i * 512 + 9]);
-			fill(m + i * 512, n + i);
+	for (unsigned long step = 0;; step++) {
+		unsigned long page_count = (1 + step % 9) * 300;
+		unsigned long *memory = map(page_count * PAGE, OWN);
+		for (unsigned long i = 0; i < page_count; i++) {
+			if (memory[i * NUMBERS + 9])
+				report_problem("new memory", step, memory[i * NUMBERS + 9]);
+			fill(memory + i * NUMBERS, step + i);
 		}
-		usleep(1000);
-		for (size_t i = 0; i < s / 4096; i++)
-			if (!is(m + i * 512, n + i))
-				fail("allocated memory", n, i, m[i * 512]);
-		munmap(m, s);
-		steps[id] = n;
+		msleep(1);
+		for (unsigned long i = 0; i < page_count; i++)
+			check(memory + i * NUMBERS, step + i, "allocated memory");
+		munmap(memory, page_count * PAGE);
+		steps[task] = step;
 	}
 }
-static void *disk(void *a)
+
+static void write_block(int fd, unsigned long *buffer, unsigned long block, unsigned long value)
 {
-	long id = (long)a;
-	uint64_t N = 512;
-	int f = open("/root/churn", O_RDWR | O_CREAT | O_DIRECT, 0600);
-	uint64_t *b;
-	if (posix_memalign((void **)&b, 4096, 4096 * 8))
-		abort();
-	for (uint64_t n = 0;; n++) {
-		uint64_t s = n % N * 37 % N;
-		if (n >= N) {
-			memset(b, 0, 4096 * 8);
-			if (pread(f, b, 4096 * 8, s * 4096 * 8) != 4096 * 8)
-				fail("read", n, s, 0);
-			for (int i = 0; i < 8; i++)
-				if (!is(b + i * 512, n - N + i))
-					fail("disk", n, s, b[i * 512]);
+	for (int i = 0; i < BLOCK_PAGES; i++)
+		fill(buffer + i * NUMBERS, value + i);
+	if (syscall(__NR_pwrite64, fd, buffer, BLOCK, block * BLOCK) != BLOCK)
+		report_problem("writing to a file", block, errno);
+}
+
+static void read_block(int fd, unsigned long *buffer, unsigned long block)
+{
+	if (syscall(__NR_pread64, fd, buffer, BLOCK, block * BLOCK) != BLOCK)
+		report_problem("reading from a file", block, errno);
+}
+
+static void check_block(const unsigned long *buffer, unsigned long value, const char *what)
+{
+	for (int i = 0; i < BLOCK_PAGES; i++)
+		check(buffer + i * NUMBERS, value + i, what);
+}
+
+static void rewrite_file(int task)
+{
+	unsigned long *buffer = map(BLOCK, OWN);
+	int fd = open("/root/rewritten", O_RDWR | O_CREAT | O_DIRECT, 0600);
+	for (unsigned long step = 0;; step++) {
+		unsigned long block = step * 37 % FILE_BLOCKS;
+		if (step >= FILE_BLOCKS) {
+			memset(buffer, 0, BLOCK);
+			read_block(fd, buffer, block);
+			check_block(buffer, step - FILE_BLOCKS, "a file");
 		}
-		for (int i = 0; i < 8; i++)
-			fill(b + i * 512, n + i);
-		if (pwrite(f, b, 4096 * 8, s * 4096 * 8) != 4096 * 8)
-			fail("write", n, s, 0);
-		steps[id] = n;
+		write_block(fd, buffer, block, step);
+		steps[task] = step;
 	}
 }
-// Only the disk writes to these buffers. Each is checked just before it is used again.
-static void *reader(void *a)
+
+// Only the disk writes to these buffers, and never the processor. Each one is checked right before
+// it is used again.
+static void read_file(int task)
 {
-	long id = (long)a;
-	uint64_t N = 509, R = 2048;
-	int f = open("/root/static", O_RDWR | O_CREAT | O_DIRECT, 0600);
-	uint64_t *b;
-	if (posix_memalign((void **)&b, 2 << 20, R * 32768))
-		abort();
-	for (uint64_t s = 0; s < N; s++) {
-		for (int i = 0; i < 8; i++)
-			fill(b + i * 512, s * 8 + i);
-		if (pwrite(f, b, 32768, s * 32768) != 32768)
-			fail("write", s, 0, 0);
-	}
-	for (uint64_t n = 0;; n++) {
-		uint64_t *p = b + n % R * 4096;
-		if (n >= R)
-			for (int i = 0; i < 8; i++)
-				if (!is(p + i * 512, (n - R) % N * 8 + i))
-					fail("read earlier", n, i, p[i * 512]);
-		if (pread(f, p, 32768, n % N * 32768) != 32768)
-			fail("read", n, 0, 0);
-		steps[id] = n;
-		usleep(20);
+	const unsigned long buffer_count = 1024;
+	unsigned long *buffers = map(buffer_count * BLOCK, OWN), *spare = map(BLOCK, OWN);
+	int fd = open("/root/unchanged", O_RDWR | O_CREAT | O_DIRECT, 0600);
+	for (unsigned long block = 0; block < FILE_BLOCKS; block++)
+		write_block(fd, spare, block, block);
+	for (unsigned long step = 0;; step++) {
+		unsigned long *buffer = buffers + step % buffer_count * BLOCK_PAGES * NUMBERS;
+		if (step >= buffer_count)
+			check_block(buffer, (step - buffer_count) % FILE_BLOCKS, "what was read");
+		read_block(fd, buffer, step % FILE_BLOCKS);
+		steps[task] = step;
 	}
 }
-int main()
+
+static void run_task(int task)
 {
-	pthread_t t;
-	pthread_create(&t, 0, memory, (void *)0);
-	pthread_create(&t, 0, memory, (void *)1);
-	pthread_create(&t, 0, churn, (void *)2);
-	pthread_create(&t, 0, disk, (void *)3);
-	pthread_create(&t, 0, reader, (void *)4);
+	switch (task) {
+	case 0:
+		rewrite_memory(task, 1024, "a little memory");
+		break;
+	case 1:
+		rewrite_memory(task, 16384, "memory");
+		break;
+	case 2:
+		replace_memory(task);
+		break;
+	case 3:
+		rewrite_file(task);
+		break;
+	case 4:
+		read_file(task);
+		break;
+	}
+}
+
+int main(void)
+{
+	steps = map(PAGE, SHARED);
+	for (int task = 0; task < TASK_COUNT; task++)
+		if (fork() == 0)
+			run_task(task);
 	for (;;) {
-		FILE *f = fopen("/dev/shm/steps.new", "w");
-		fprintf(f, "%d %lu %lu %lu %lu %lu\n", bad, steps[0], steps[1], steps[2], steps[3],
-			steps[4]);
-		fclose(f);
-		rename("/dev/shm/steps.new", "/dev/shm/steps");
-		usleep(20000);
+		int fd = open("/dev/shm/steps.new", O_WRONLY | O_CREAT | O_TRUNC, 0600);
+		for (int task = 0; task < TASK_COUNT; task++)
+			dprintf(fd, "%lu\n", steps[task]);
+		close(fd);
+		syscall(__NR_rename, "/dev/shm/steps.new", "/dev/shm/steps");
+		msleep(20);
 	}
 }

@@ -14,6 +14,13 @@
 // of a snapshot file is returned as it is.
 const char *find_snapshot(const char *name_or_file);
 
+// Whether the name means an image to find_snapshot(), or could do so.
+bool is_image(const char *name);
+
+// The same for the disk of an image or of a VM that keeps its own: the disk has the same name as
+// the snapshot, but for its end. Returns NULL if this is any other file.
+const char *disk_of_snapshot(const char *snapshot);
+
 // After find_snapshot(): a file descriptor. The image is not deleted until every copy of it is
 // closed, so the VM has to have one. -1 if it was the path of a file.
 int image_lock_fd(void);

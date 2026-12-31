@@ -9,7 +9,7 @@
 #include "util.h"
 #include "virtio_blk.h"
 
-#include <stdlib.h>
+#include <errno.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -25,7 +25,7 @@ struct parked {
 };
 
 static struct {
-	struct layer_table table; // for the file that is being written
+	struct layer_table table; // for the file that is being written, whose number is count + 1
 	struct saved_changes saved;
 	uint32_t *loose_pages; // the numbers of the pages, in the order of the file
 	uint32_t *places;      // for each page: 1 + its index there, or 0
@@ -37,9 +37,11 @@ static struct {
 	int parked_count;
 } saving;
 
-void layers_prepare_saving(void)
+bool layers_prepare_saving(void)
 {
 	const uint64_t page_count = guest_memory.size / PAGE_SIZE;
+	if (layers.mapped_blocks > MAX_DISK_BLOCKS)
+		return false;
 	if (!snapshot.header->has_layers)
 		for (uint64_t chunk = 0; chunk < ram_chunk_count(); chunk++)
 			layers.table.chunks[chunk] = snapshot_has_chunk(chunk);
@@ -50,6 +52,14 @@ void layers_prepare_saving(void)
 	madvise(saving.buffer, BUFFER_SIZE, MADV_HUGEPAGE);
 	saving.loose_pages = allocate_zeroed(MAX_LOOSE_PAGES * sizeof(uint32_t));
 	saving.places = allocate_zeroed(page_count * sizeof(uint32_t));
+	return true;
+}
+
+uint64_t layers_biggest_file(void)
+{
+	const uint64_t pages = guest_memory.size / PAGE_SIZE;
+	return layers_disks_offset() + layers.mapped_blocks * DISK_BLOCK_SIZE +
+	       2 * pages * (PAGE_SIZE + sizeof(uint32_t)); // a loose page can move once
 }
 
 static uint64_t count_bits(const uint64_t *set, const uint64_t *without, uint64_t chunk)
@@ -128,8 +138,9 @@ static void drop_all_unchanged_pages(void)
 			drop_unchanged_pages(chunk);
 }
 
-static void save_chunks(uint8_t new_layer)
+static void save_chunks(void)
 {
+	const uint8_t new_layer = saving.table.count + 1;
 	for (uint64_t chunk = 0; chunk < ram_chunk_count(); chunk++) {
 		if (!count_bits(NULL, changes.free_pages, chunk)) {
 			saving.table.chunks[chunk] = 0;
@@ -177,7 +188,7 @@ static void save_disk(const struct virtio_device *device, uint64_t first_block, 
 			size = disk_size - offset;
 		write_or_park(device->disk.private_copy + offset, size,
 			      layers_disks_offset() + number * DISK_BLOCK_SIZE, is_frozen);
-		saving.table.disk_blocks[number] = layers.table.count + 1;
+		saving.table.disk_blocks[number] = saving.table.count + 1;
 		saving.saved.disk_blocks++;
 	}
 }
@@ -204,8 +215,10 @@ static uint64_t count_all_pages_to_save(void)
 static void save_loose_page(uint64_t page, bool is_frozen)
 {
 	if (!saving.places[page]) {
-		if (saving.loose_count == MAX_LOOSE_PAGES)
-			die("too many pages for a snapshot");
+		if (saving.loose_count == MAX_LOOSE_PAGES) {
+			snapshot.write_error = EFBIG;
+			return;
+		}
 		saving.loose_pages[saving.loose_count++] = page;
 		saving.places[page] = saving.loose_count;
 	}
@@ -223,6 +236,30 @@ static void save_loose_pages(bool is_frozen)
 	}
 }
 
+// Based on the first layer alone. So a VM can be saved any number of times, although each time adds
+// a layer: now and then, one takes the place of all others.
+//
+// The chunks have to be saved as a whole. For the next layer, we only find those loose pages again
+// that this VM has changed itself, and it may only ever have read some of these.
+static void leave_out_layers(void)
+{
+	const uint8_t new_layer = 2;
+	saving.table.count = 1;
+	for (uint64_t chunk = 0; chunk < ram_chunk_count(); chunk++) {
+		if (saving.table.chunks[chunk] <= 1)
+			continue;
+		keep_only_free_pages(chunk);
+		save_chunk(chunk, true);
+		saving.table.chunks[chunk] = new_layer;
+	}
+	for (uint64_t block = 0; block < changes.block_count; block++) {
+		if (saving.table.disk_blocks[block] <= 1)
+			continue;
+		saving.table.disk_blocks[block] = 0;
+		changes.blocks[block] = 1;
+	}
+}
+
 static void begin(void)
 {
 	memcpy(&saving.table, &layers.table, sizeof(saving.table));
@@ -233,18 +270,20 @@ static void begin(void)
 	saving.loose_count = saving.buffer_used = saving.parked_count = 0;
 	memset(saving.buffer, 0, HUGE_PAGE_SIZE); // so that it exists when the VM stands still
 	saving.loose_offset = layers_disks_offset() + changes.block_count * DISK_BLOCK_SIZE;
+	snapshot.write_error = 0;
+	if (saving.table.count == MAX_LAYERS)
+		leave_out_layers();
 }
 
-bool layers_save_most(void)
+void layers_save_most(void)
 {
-	if (layers.table.count >= MAX_LAYERS)
-		return false;
 	begin();
 	changes_collect(false);
-	drop_all_unchanged_pages();
+	if (saving.table.count == layers.table.count)
+		drop_all_unchanged_pages();
 	for (int round = 0; round < MAX_ROUNDS; round++) {
 		uint64_t before = count_all_pages_to_save();
-		save_chunks(layers.table.count + 1);
+		save_chunks();
 		save_loose_pages(false);
 		save_disks(false);
 		changes_collect(false);
@@ -252,7 +291,6 @@ bool layers_save_most(void)
 		if (left <= FEW_PAGES || left > before / 2)
 			break;
 	}
-	return true;
 }
 
 void layers_save_rest(void)
@@ -260,7 +298,6 @@ void layers_save_rest(void)
 	changes_collect(true);
 	save_disks(true);
 	save_loose_pages(true);
-	memset(changes.all_blocks, 0, changes.block_count);
 }
 
 static void write_parked(void)
@@ -281,21 +318,34 @@ static void write_tables(void)
 	header->loose_page_count = saving.loose_count;
 	header->has_layers = true;
 	header->disk_block_count = changes.block_count;
-	if (ftruncate(snapshot.fd, end))
-		die_errno("cannot set the size of the snapshot");
+	if (ftruncate(snapshot.fd, end) && !snapshot.write_error)
+		snapshot.write_error = errno;
 	snapshot_write(saving.loose_pages, saving.loose_count * sizeof(*saving.loose_pages), end);
 	snapshot_write(&saving.table, sizeof(saving.table), LAYER_TABLE_OFFSET);
 	snapshot_write_header();
 }
 
-struct saved_changes layers_finish_saving(const char *path)
+struct saved_changes layers_finish_saving(void)
 {
 	saving.saved.pages_in_pause = saving.buffer_used / PAGE_SIZE;
 	saving.saved.loose_pages = saving.loose_count;
 	write_parked();
 	write_tables();
-	strncpy(saving.table.paths[saving.table.count++], path, PATH_MAX - 1);
-	memcpy(&layers.table, &saving.table, sizeof(layers.table));
-	layers.own_files[layers.table.count] = snapshot.fd;
 	return saving.saved;
+}
+
+void layers_adopt(const char *name, int fd)
+{
+	const uint32_t number = saving.table.count++; // counts from 0
+	if (saving.table.count <= layers.table.count) // older ones were left out
+		for (unsigned i = 0; i < ARRAY_SIZE(layers.own_files); i++) {
+			if (layers.own_files[i] >= 0)
+				close(layers.own_files[i]);
+			layers.own_files[i] = -1;
+		}
+	saving.table.identities[number] = identity_of_file(fd);
+	memcpy(&layers.table, &saving.table, sizeof(layers.table));
+	strncpy(layers.names[number], name, PATH_MAX - 1);
+	layers.own_files[layers.table.count] = fd;
+	memset(changes.all_blocks, 0, changes.block_count);
 }

@@ -97,16 +97,21 @@ static void adapt_entry(struct kvm_cpuid_entry2 *entry, int id)
 	}
 }
 
+void cpuid_hide_virtualization(struct kvm_cpuid2 *cpuid)
+{
+	for (uint32_t i = 0; i < cpuid->nent; i++)
+		hide_virtualization(&cpuid->entries[i]);
+}
+
 void cpuid_configure(int id)
 {
 	size_t size =
 	    sizeof(*vm.host_cpuid) + vm.host_cpuid->nent * sizeof(vm.host_cpuid->entries[0]);
 	struct kvm_cpuid2 *cpuid = __builtin_alloca(size);
 	memcpy(cpuid, vm.host_cpuid, size);
-	for (uint32_t i = 0; i < cpuid->nent; i++) {
+	for (uint32_t i = 0; i < cpuid->nent; i++)
 		adapt_entry(&cpuid->entries[i], id);
-		hide_virtualization(&cpuid->entries[i]);
-	}
+	cpuid_hide_virtualization(cpuid);
 	CHECK(ioctl(vm.vcpus[id].fd, KVM_SET_CPUID2, cpuid));
 }
 

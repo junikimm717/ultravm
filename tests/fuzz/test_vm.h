@@ -5,7 +5,9 @@
 #pragma once
 #include "changes.h"
 #include "egress_filter.h"
+#include "fork_control.h"
 #include "guest_memory.h"
+#include "snapshot.h"
 #include "uart.h"
 #include "virtio.h"
 #include "virtio_blk.h"
@@ -242,7 +244,9 @@ static void test_vm_set_up(uint8_t mode)
 	guest_memory.low_size = LOW_RAM_SIZE;
 	if (!changes.is_recording)
 		changes_prepare(0);
-	changes.is_recording = true; // so that devices note what they write
+	changes.is_recording = true;     // so that devices note what they write
+	fork_control.state = FORK_READY; // so that the guest may say which of its memory is free
+	snapshot.requested = false;
 	uart.registers.ier = uart.registers.lcr = uart.registers.mcr = 0;
 	uart.input_read = uart.input_written = 0;
 	memset(&devices, 0, sizeof(devices));

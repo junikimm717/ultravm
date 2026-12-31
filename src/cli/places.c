@@ -85,10 +85,6 @@ static bool try_to_take(int place, long memory_mib)
 {
 	struct limits limits;
 	load_limits(&limits);
-	if (limits.memory_mib && memory_mib > limits.memory_mib)
-		die("this VM may use up to %ld MiB (memory and disk writes), but the limit for all "
-		    "VMs is %ld (to change it: fvm limits memory=MIB; to need less: -q)",
-		    memory_mib, limits.memory_mib);
 	struct usage usage = count_places(place);
 	if (limits.vms && usage.vms >= limits.vms)
 		return false;
@@ -130,7 +126,26 @@ static void *watch_the_clock(void *argument)
 	_exit(EXIT_NO_PLACE);
 }
 
-static void wait_in_line(int line, bool is_first, int place, long memory_mib, double patience)
+// Only for the first in line. Returns how many of the places it could take.
+static int take_free_places(const int *places, int count, long memory_mib)
+{
+	struct limits limits;
+	load_limits(&limits);
+	if (limits.memory_mib && count * memory_mib > limits.memory_mib)
+		die("%d VM(s) may use up to %ld MiB (memory and disk writes), but the limit for "
+		    "all VMs is %ld (to change it: fvm limits memory=MIB; to need less: -q)",
+		    count, count * memory_mib, limits.memory_mib);
+	if (limits.vms && count > limits.vms)
+		die("these are %d VMs, but the limit is %ld (to change it: fvm limits vms=N)",
+		    count, limits.vms);
+	int taken = 0;
+	while (taken < count && try_to_take(places[taken], memory_mib))
+		taken++;
+	return taken;
+}
+
+static void wait_in_line(int line, bool is_first, const int *places, int count, long memory_mib,
+			 double patience)
 {
 	pthread_t clock;
 	if (pthread_create(&clock, NULL, watch_the_clock, &patience))
@@ -140,24 +155,28 @@ static void wait_in_line(int line, bool is_first, int place, long memory_mib, do
 		if (!is_first && errno != EINTR)
 			die("cannot wait in line: %s", strerror(errno));
 	}
-	while (!try_to_take(place, memory_mib))
+	int taken = 0;
+	while ((taken += take_free_places(places + taken, count - taken, memory_mib)) < count)
 		usleep(CHECK_INTERVAL);
 	pthread_cancel(clock);
 	pthread_join(clock, NULL);
 }
 
-int take_place(long memory_mib, double patience)
+void take_places(int *places, int count, long memory_mib, double patience)
 {
 	struct limits limits;
-	if (!load_limits(&limits))
-		return -1;
-	// Two, because the VM keeps `place`, and with it would also stay first in line
-	int line = open_places(), place = open_places();
+	bool has_limits = load_limits(&limits);
+	for (int i = 0; i < count; i++)
+		places[i] = has_limits ? open_places() : -1;
+	if (!has_limits)
+		return;
+	// A file of its own, because the VMs keep the others, and with them would also stay first
+	int line = open_places();
 	bool is_first = !flock(line, LOCK_EX | LOCK_NB);
-	if (!is_first || !try_to_take(place, memory_mib))
-		wait_in_line(line, is_first, place, memory_mib, patience);
+	int taken = is_first ? take_free_places(places, count, memory_mib) : 0;
+	if (taken < count)
+		wait_in_line(line, is_first, places + taken, count - taken, memory_mib, patience);
 	close(line);
-	return place;
 }
 
 static void show_line(const char *name, long used, long limit, const char *unit)

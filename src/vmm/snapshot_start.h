@@ -5,11 +5,13 @@
 
 #include <stdint.h>
 
-#define SNAPSHOT_MAGIC "fastvm snap 6\n"
+#define MAX_LAYERS 64 // see layers.h
+#define SNAPSHOT_MAGIC "fastvm snap 7\n"
 
 struct snapshot_start {
 	char magic[16]; // SNAPSHOT_MAGIC, once the file is complete
 	char build[48];
 	uint64_t layout; // depends on the sizes of the structures in snapshot.h
 	uint64_t ram_size;
+	uint64_t vcpu_count;
 };

@@ -29,6 +29,7 @@
 #define MAX_FRAME_SENT 80000
 #define MAX_OPERATIONS 400
 #define IO_DATA_OFFSET 4096
+#define FREE_LIST_PORT 0x5f4 // FORK_PORT in exits.c
 
 static struct {
 	const uint8_t *next, *end;
@@ -434,9 +435,25 @@ static void access_any_register(int device, uint8_t operation, bool is_write)
 		    1 << (operation >> 4 & 3), is_write);
 }
 
+// A list of free memory, with blocks that may be anywhere
+static void send_free_list(void)
+{
+	uint32_t page = next_u8() % 48, count = next_u8(),
+		 *list = guest_pointer(page * 4096ul, 4096);
+	for (uint32_t i = 0; list && i < count; i++)
+		list[1 + i] = next_u8() % 4 ? next_u8() | (uint32_t)next_u8() << 28 : next_u32();
+	if (list)
+		list[0] = count % 8 ? count : next_u32();
+	access_port(FREE_LIST_PORT, page, 4, true);
+}
+
 static void access_any_port(uint8_t operation)
 {
 	uint16_t port = next_u16();
+	if (port % 16 == 0) {
+		send_free_list();
+		return;
+	}
 	access_port(port, next_u32(), 1 << (operation >> 4) % 3, operation >> 7);
 }
 

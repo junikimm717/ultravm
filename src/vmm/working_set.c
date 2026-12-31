@@ -18,12 +18,24 @@
 static atomic_uint next_to_copy, next_to_map; // numbers of runs
 static atomic_int next_vcpu;
 
-static bool is_in_memory(uint64_t page)
+// Where a page of RAM is on the host's disk. The file is -1 if it is zero, and so nowhere.
+struct place {
+	int file;
+	off_t offset;
+};
+
+static struct place place_of(uint64_t page)
+{
+	int layer = layer_of_chunk(page * PAGE_SIZE / HUGE_PAGE_SIZE);
+	return (struct place){layer ? layer_file(layer) : -1,
+			      SNAPSHOT_RAM_OFFSET + page * PAGE_SIZE};
+}
+
+static bool is_in_memory(struct place place)
 {
 	char byte;
 	struct iovec target = {&byte, 1};
-	off_t offset = SNAPSHOT_RAM_OFFSET + page * PAGE_SIZE;
-	return preadv2(snapshot.fd, &target, 1, offset, RWF_NOWAIT) == 1;
+	return place.file < 0 || preadv2(place.file, &target, 1, place.offset, RWF_NOWAIT) == 1;
 }
 
 // Looking at a few pages is enough: they are read together, and then used together.
@@ -31,35 +43,44 @@ static bool samples_are_in_memory(const struct snapshot_header *header)
 {
 	for (uint32_t i = 0; i < SAMPLE_COUNT; i++) {
 		uint32_t number = (uint64_t)i * header->page_run_count / SAMPLE_COUNT;
-		if (!is_in_memory(header->page_runs[number].first_page))
+		if (!is_in_memory(place_of(header->page_runs[number].first_page)))
 			return false;
 	}
 	return true;
 }
 
 // Returns at once. The host goes on reading while we do other things.
-static void request_pages(uint64_t first, uint64_t end)
+static void request(struct place place, uint64_t size)
 {
-	posix_fadvise(snapshot.fd, SNAPSHOT_RAM_OFFSET + first * PAGE_SIZE,
-		      (end - first) * PAGE_SIZE, POSIX_FADV_WILLNEED);
+	if (place.file >= 0)
+		posix_fadvise(place.file, place.offset, size, POSIX_FADV_WILLNEED);
+}
+
+static void request_runs(const struct snapshot_header *header)
+{
+	struct place first = place_of(header->page_runs[0].first_page);
+	off_t end = first.offset;
+	for (uint32_t i = 0; i < header->page_run_count; i++) {
+		const struct page_run *run = &header->page_runs[i];
+		struct place next = place_of(run->first_page);
+		if (next.file != first.file || next.offset > end + (off_t)(MAX_GAP * PAGE_SIZE)) {
+			request(first, end - first.offset);
+			first = next;
+		}
+		end = next.offset + run->count * PAGE_SIZE;
+	}
+	request(first, end - first.offset);
+	trace_mark("working set requested", header->page_run_count);
 }
 
 void working_set_request(void)
 {
 	const struct snapshot_header *header = snapshot.header;
-	if (header->has_layers || !header->page_run_count || samples_are_in_memory(header))
-		return;
-	uint64_t first = header->page_runs[0].first_page, end = first;
-	for (uint32_t i = 0; i < header->page_run_count; i++) {
-		const struct page_run *run = &header->page_runs[i];
-		if (run->first_page > end + MAX_GAP) {
-			request_pages(first, end);
-			first = run->first_page;
-		}
-		end = (uint64_t)run->first_page + run->count;
-	}
-	request_pages(first, end);
-	trace_mark("working set requested", header->page_run_count);
+	const struct place loose = {snapshot.fd, header->loose_offset};
+	if (header->loose_page_count && !is_in_memory(loose))
+		request(loose, header->loose_page_count * PAGE_SIZE);
+	if (header->page_run_count && !samples_are_in_memory(header))
+		request_runs(header);
 }
 
 // The next run that nobody has begun yet, or null.

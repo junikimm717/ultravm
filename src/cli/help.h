@@ -19,4 +19,5 @@ extern const char help_version[];
 extern const char help_new[];
 extern const char help_allow[];
 extern const char help_set[];
+extern const char help_fork[], help_checkpoint[], help_tree[];
 extern const char help_show[];

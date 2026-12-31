@@ -37,6 +37,11 @@ static const char usage_text[] =
     "                 and record it in the snapshot. Later copies then start faster if the\n"
     "                 snapshot has to be read from disk\n"
     "\n"
+    "  -L FILE        a snapshot that the one of -r is based on; can be repeated, the oldest\n"
+    "                 first. Then -d is needed as well\n"
+    "  -F listenfd:N  let programs on this computer save this VM while it goes on, through\n"
+    "                 this listening socket. fork_control.h says how\n"
+    "\n"
     "Devices:\n"
     "  -d FILE[,ro][,cow]\n"
     "                 disk image; can be repeated. ro: read-only, cow: writes are lost at\n"
@@ -143,8 +148,32 @@ static void hold_file(struct options *options, const char *text)
 	options->held_fds[options->held_count++] = fd;
 }
 
+// Returns whether it is one of those that are only for copies of a snapshot.
+static bool parse_option_of_copy(struct options *options, int option, char *value)
+{
+	switch (option) {
+	case 'r':
+		options->snapshot_to_restore = value;
+		return true;
+	case 'L':
+		if (options->older_layer_count == MAX_LAYERS - 1)
+			usage_error("too many options -L");
+		options->older_layers[options->older_layer_count++] = value;
+		return true;
+	case 'F':
+		options->fork_socket = value;
+		return true;
+	case 'W':
+		options->training_ms = parse_number(option, value, 1, INT_MAX);
+		return true;
+	}
+	return false;
+}
+
 static void parse_option(struct options *options, int option, char *value)
 {
+	if (parse_option_of_copy(options, option, value))
+		return;
 	switch (option) {
 	case 'k':
 		options->kernel = value;
@@ -175,20 +204,11 @@ static void parse_option(struct options *options, int option, char *value)
 	case 'V':
 		options->direct = value;
 		break;
-	case 'F':
-		options->fork_socket = value;
-		break;
 	case 'l':
 		hold_file(options, value);
 		break;
 	case 's':
 		options->snapshot_to_save = value;
-		break;
-	case 'r':
-		options->snapshot_to_restore = value;
-		break;
-	case 'W':
-		options->training_ms = parse_number(option, value, 1, INT_MAX);
 		break;
 	case 'q':
 		options->disk_write_budget_mib = parse_number(option, value, 0, MAX_MIB);
@@ -219,10 +239,14 @@ static void check_combination(const struct options *options)
 		if (options->kernel || options->initrd || options->snapshot_to_save ||
 		    *options->command_line)
 			usage_error("-r cannot be combined with -k, -i, -a or -s");
+		if (options->training_ms && (options->fork_socket || options->older_layer_count))
+			usage_error("-W cannot be combined with -F or -L");
 		return;
 	}
 	if (options->training_ms)
 		usage_error("-W needs -r");
+	if (options->fork_socket || options->older_layer_count)
+		usage_error("-F and -L need -r");
 	// The guest would go on with connections that do not exist in the copies
 	if (options->snapshot_to_save && options->direct && strcmp(options->direct, "none"))
 		usage_error("with -s, only -V none is possible");
@@ -240,7 +264,7 @@ struct options parse_command_line(int argc, char **argv)
 	    .disk_write_budget_mib = 4096,
 	};
 	int option;
-	while ((option = getopt(argc, argv, "k:i:a:m:p:d:n:x:V:F:l:s:r:W:q:g:S:c:vP:")) != -1)
+	while ((option = getopt(argc, argv, "k:i:a:m:p:d:n:x:V:F:l:s:r:L:W:q:g:S:c:vP:")) != -1)
 		parse_option(&options, option, optarg);
 	if (optind < argc)
 		die("unexpected argument '%s'; fastvm -h shows the options", argv[optind]);

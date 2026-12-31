@@ -5,6 +5,7 @@
 // usage: filter [CONFIGURATIONS]     digits from the table below (default 0, the one that allows
 // most)
 #include "disk_growth.h"
+#include "fork_control.h"
 #include "seccomp.h"
 #include "snapshot.h"
 #include "terminal.h"
@@ -35,6 +36,7 @@ static const struct configuration {
 	const char *name;
 	bool has_terminal;
 	bool can_save_snapshot;
+	bool can_fork;
 	bool can_grow;
 	int device_count;
 	struct virtio_device devices[2];
@@ -62,6 +64,13 @@ static const struct configuration {
 	.can_save_snapshot = true,
 	.device_count = 1,
 	.devices = {{.type = VIRTIO_ID_BLOCK}},
+    },
+    {
+	.name = "a VM that stays, and that fvm fork can save (-V and -F)",
+	.can_fork = true,
+	.device_count = 2,
+	.devices = {{.type = VIRTIO_ID_BLOCK, .disk.private_copy = (uint8_t *)1},
+		    {.type = VIRTIO_ID_VSOCK}},
     },
 };
 
@@ -161,6 +170,7 @@ static void apply_configuration(const struct configuration *configuration)
 {
 	terminal.is_raw = configuration->has_terminal;
 	snapshot.fd = configuration->can_save_snapshot ? 5 : -1;
+	fork_control.listen_fd = configuration->can_fork ? 6 : -1;
 	disk_growth_limit = configuration->can_grow ? 1 << 30 : 0;
 	devices.count = configuration->device_count;
 	memcpy(devices.list, configuration->devices, sizeof(configuration->devices));

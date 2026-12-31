@@ -3,6 +3,13 @@
 #pragma once
 #include "virtio.h"
 
+#include <linux/virtio_blk.h>
+
+// All that a disk may offer to the guest
+#define DISK_FEATURES                                                                              \
+	(FEATURE(VIRTIO_F_VERSION_1) | FEATURE(VIRTIO_BLK_F_FLUSH) |                               \
+	 FEATURE(VIRTIO_BLK_F_SEG_MAX) | FEATURE(VIRTIO_BLK_F_RO) | FEATURE(VIRTIO_BLK_F_DISCARD))
+
 // Private copies keep what the guest writes in host memory, so all disks share a budget for that.
 // Beyond it, writes fail with an I/O error.
 struct disk_write_budget {

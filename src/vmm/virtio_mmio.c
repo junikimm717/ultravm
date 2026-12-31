@@ -24,14 +24,6 @@ bool virtio_has_thread(const struct virtio_device *device)
 	return device->type != VIRTIO_ID_BLOCK; // disks are handled on the vCPU that asks
 }
 
-void virtio_init_host_side(struct virtio_device *device, bool awake)
-{
-	pthread_mutex_init(&device->lock, NULL);
-	device->fd = -1;
-	if (virtio_has_thread(device))
-		device->wake_fd = CHECK(eventfd(awake, EFD_CLOEXEC | EFD_NONBLOCK));
-}
-
 struct virtio_device *virtio_add_device(int type, uint64_t features)
 {
 	if (devices.count == MAX_DEVICES)
@@ -40,7 +32,10 @@ struct virtio_device *virtio_add_device(int type, uint64_t features)
 	device->type = type;
 	device->offered_features = FEATURE(VIRTIO_F_VERSION_1) | features;
 	device->irq = FIRST_DEVICE_IRQ + devices.count++;
-	virtio_init_host_side(device, false);
+	pthread_mutex_init(&device->lock, NULL);
+	device->fd = -1;
+	if (virtio_has_thread(device))
+		device->wake_fd = CHECK(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK));
 	return device;
 }
 

@@ -76,14 +76,15 @@ test-swarm: all ## test ultravm, simulated and with real VMs. Needs Go 1.25 and 
 test-web: all ## test the web server, also with real VMs. Needs Go and /dev/kvm
 	cd web && go test -race -count=1 . -args -real
 
-fuzz: $(addprefix $(TESTS)/,devices channel vsock) ## attack the device code, DURATION=60 s
+fuzz: $(addprefix $(TESTS)/,devices channel vsock snapshot) ## attack the device code, DURATION=60 s
 	tests/fuzz/run.sh $(DURATION)
 
 test-policy: $(TESTS)/filter $(TESTS)/egress ## check the filters in full
-	$(TESTS)/filter 03
+	$(TESTS)/filter 05
 	$(TESTS)/egress
 	tests/fuzz/mutants.py egress
 	tests/fuzz/mutants.py vsock
+	tests/fuzz/mutants.py snapshot
 
 release: ## build the release in a container, into dist/
 	release/build.sh
@@ -142,7 +143,8 @@ $(BUILD)/vmlinux: $(BUILD)/linux.stamp kernel/config
 
 # Test programs
 
-test-programs: $(addprefix $(TESTS)/,fastvm-attack fastvm-refused start_order init ia32)
+test-programs: $(addprefix $(TESTS)/,fastvm-attack fastvm-refused start_order init \
+	ia32 rewrite_and_check)
 
 # A fastvm that attacks its own sandbox
 $(TESTS)/fastvm-attack: $(VMM_SOURCES) $(VMM_HEADERS) tests/sandbox/attack.c Makefile | $(TESTS)
@@ -161,13 +163,13 @@ $(TESTS)/filter $(TESTS)/egress: $(TESTS)/%: tests/fuzz/%.c $(VMM_MODULES) $(VMM
 		Makefile | $(TESTS)
 	$(CC) $(CFLAGS) -O3 -I$(VMM) -pthread $< $(VMM_MODULES) -o $@
 
-$(addprefix $(TESTS)/,devices channel vsock): $(TESTS)/%: tests/fuzz/%.c $(VMM_MODULES) \
+$(addprefix $(TESTS)/,devices channel vsock snapshot): $(TESTS)/%: tests/fuzz/%.c $(VMM_MODULES) \
 		$(VMM_HEADERS) tests/fuzz/test_vm.h Makefile | $(TESTS)
 	clang -g -O1 -fsanitize=$(SANITIZERS) -fno-sanitize-recover=undefined \
 		-fno-sanitize=alignment -Wno-gnu-variable-sized-type-not-at-end \
 		-I$(VMM) -pthread $< $(VMM_MODULES) -o $@
 
-$(TESTS)/channel $(TESTS)/vsock: SANITIZERS := address,undefined
+$(TESTS)/channel $(TESTS)/vsock $(TESTS)/snapshot: SANITIZERS := address,undefined
 $(TESTS)/devices: SANITIZERS := fuzzer,address,undefined
 
 # Programs that tests and benchmarks run in the guest
@@ -175,6 +177,10 @@ $(TESTS)/init $(TESTS)/ia32: $(TESTS)/%: tests/guests/%.c Makefile | $(TESTS)
 	$(CC) $(GUEST_CFLAGS) $< -o $@
 
 $(TESTS)/ia32: GUEST_CFLAGS += -m32 -fno-pie -no-pie
+
+$(TESTS)/rewrite_and_check: tests/guests/rewrite_and_check.c $(BUILD)/linux.stamp \
+		Makefile | $(TESTS)
+	$(CC) $(GUEST_CFLAGS) -include $(NOLIBC)/nolibc.h -I$(NOLIBC) $< -lgcc -o $@
 
 # Tools
 

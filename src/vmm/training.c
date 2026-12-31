@@ -9,6 +9,7 @@
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -103,6 +104,8 @@ void training_finish(void)
 		      offsetof(struct snapshot_header, page_run_count);
 	snapshot_write(&header->page_run_count, size,
 		       offsetof(struct snapshot_header, page_run_count));
+	if (snapshot.write_error)
+		die("cannot write the snapshot (%s)", strerror(snapshot.write_error));
 	fprintf(stderr, "fastvm: working set recorded, %lu pages in %u runs\n", used,
 		header->page_run_count);
 	vm_exit(0);

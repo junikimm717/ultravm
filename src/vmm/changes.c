@@ -2,6 +2,7 @@
 // Finds out what a running VM changes in its memory and on its disks, while it goes on (-F).
 #define _GNU_SOURCE
 #include "changes.h"
+#include "snapshot.h"
 #include "util.h"
 #include "virtio.h"
 #include "virtio_blk.h"
@@ -19,9 +20,8 @@
 #define PAGEMAP_IS_FILE (1ull << 61)
 
 // The list of free memory: its length, then blocks of 2^order pages
-#define FREE_LIST_SIZE (256u << 10)
-#define FREE_LIST_LENGTH (FREE_LIST_SIZE / sizeof(uint32_t) - 1)
 #define FREE_LIST_ORDER_SHIFT 28
+#define MAX_FREE_BLOCKS (64u << 10) // more than our driver sends
 
 struct changes changes;
 
@@ -35,7 +35,7 @@ static uint64_t page_count(void)
 
 static size_t set_size(void)
 {
-	return (page_count() + 63) / 64 * sizeof(uint64_t);
+	return ram_chunk_count() * PAGES_PER_CHUNK / 64 * sizeof(uint64_t);
 }
 
 static void add_pages(uint64_t *set, uint64_t first, uint64_t end)
@@ -138,16 +138,18 @@ void changes_stop_recording(void)
 
 void changes_read_free_pages(uint32_t page_of_list)
 {
-	const uint32_t *list = guest_pointer((uint64_t)page_of_list * PAGE_SIZE, FREE_LIST_SIZE);
+	const uint64_t address = (uint64_t)page_of_list * PAGE_SIZE;
+	const uint32_t *list = guest_pointer(address, sizeof(*list));
 	memset(changes.free_pages, 0, set_size());
-	if (!list)
-		return;
-	uint32_t count = __atomic_load_n(&list[0], __ATOMIC_RELAXED);
-	for (uint32_t i = 0; i < count && i < FREE_LIST_LENGTH; i++) {
+	uint32_t count = list ? __atomic_load_n(&list[0], __ATOMIC_RELAXED) : 0;
+	if (count > MAX_FREE_BLOCKS)
+		count = MAX_FREE_BLOCKS;
+	list = guest_pointer(address, (1 + (uint64_t)count) * sizeof(*list));
+	for (uint32_t i = 0; list && i < count; i++) {
 		uint32_t entry = __atomic_load_n(&list[1 + i], __ATOMIC_RELAXED);
-		uint64_t address = (entry & ((1u << FREE_LIST_ORDER_SHIFT) - 1)) * PAGE_SIZE;
+		uint64_t page = entry & ((1u << FREE_LIST_ORDER_SHIFT) - 1);
 		uint64_t length = PAGE_SIZE << (entry >> FREE_LIST_ORDER_SHIFT);
-		const uint8_t *block = guest_pointer(address, length);
+		const uint8_t *block = guest_pointer(page * PAGE_SIZE, length);
 		if (!block)
 			continue;
 		uint64_t first = (block - guest_memory.base) / PAGE_SIZE;

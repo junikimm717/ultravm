@@ -17,11 +17,6 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 
-#define OFFLOAD_FEATURES                                                                           \
-	(FEATURE(VIRTIO_NET_F_CSUM) | FEATURE(VIRTIO_NET_F_GUEST_CSUM) |                           \
-	 FEATURE(VIRTIO_NET_F_GUEST_TSO4) | FEATURE(VIRTIO_NET_F_GUEST_TSO6) |                     \
-	 FEATURE(VIRTIO_NET_F_HOST_TSO4) | FEATURE(VIRTIO_NET_F_HOST_TSO6))
-
 struct network_options {
 	const char *kind; // user, tap:NAME, unix:PATH or fd:N
 	bool tap_offload;
@@ -195,7 +190,7 @@ void network_add(char *specification)
 		return;
 	configure_tap(device->fd);
 	if (options.tap_offload)
-		device->offered_features |= OFFLOAD_FEATURES;
+		device->offered_features |= NETWORK_OFFLOAD_FEATURES;
 }
 
 void network_reconnect(struct virtio_device *device, char *specification)
@@ -214,8 +209,7 @@ void network_reconnect(struct virtio_device *device, char *specification)
 		virtio_net_apply_offloads(device);
 		return;
 	}
-	uint64_t checksum_features = FEATURE(VIRTIO_NET_F_CSUM) | FEATURE(VIRTIO_NET_F_GUEST_CSUM);
-	if (device->accepted_features & checksum_features)
+	if (device->accepted_features & NETWORK_OFFLOAD_FEATURES)
 		die("the snapshot uses features of a tap device, so it needs one "
 		    "(or take it with offload=off)");
 }

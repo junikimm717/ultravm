@@ -10,7 +10,6 @@
 #include <fcntl.h>
 #include <stdatomic.h>
 #include <stddef.h>
-#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/uio.h>
@@ -43,16 +42,19 @@ static void read_part(void *target, size_t size, size_t offset)
 		die("the snapshot is incomplete");
 }
 
+static uint64_t saved_chunk_count(void)
+{
+	return (snapshot.header->start.ram_size + HUGE_PAGE_SIZE - 1) / HUGE_PAGE_SIZE;
+}
+
 static void read_table(void)
 {
 	struct layer_table *table = &layers.table;
-	read_part(&table->count, sizeof(table->count), 0);
-	if (table->count >= MAX_LAYERS)
-		die("the snapshot is damaged");
-	read_part(table->paths, table->count * sizeof(table->paths[0]),
-		  offsetof(struct layer_table, paths));
-	read_part(table->chunks, snapshot.header->start.ram_size / HUGE_PAGE_SIZE + 1,
-		  offsetof(struct layer_table, chunks));
+	if (snapshot.header->disk_block_count > MAX_DISK_BLOCKS)
+		die("the snapshot is damaged: its lists are too long");
+	read_part(table->identities, table->count * sizeof(table->identities[0]),
+		  offsetof(struct layer_table, identities));
+	read_part(table->chunks, saved_chunk_count(), offsetof(struct layer_table, chunks));
 	read_part(table->disk_blocks, snapshot.header->disk_block_count,
 		  offsetof(struct layer_table, disk_blocks));
 }
@@ -63,26 +65,57 @@ static void read_loose_page_list(void)
 	size_t size = count * sizeof(*loose.pages);
 	uint64_t offset = snapshot.header->loose_offset + count * PAGE_SIZE;
 	if (count > MAX_LOOSE_PAGES)
-		die("the snapshot is damaged");
+		die("the snapshot is damaged: it has too many pages");
 	loose.pages = allocate_zeroed(size + 1);
 	if (pread(snapshot.fd, loose.pages, size, offset) != (ssize_t)size)
 		die("the snapshot is incomplete");
-	layers.loose_fd = CHECK(dup(layers.files[layers.table.count - 1]));
+	layers.loose_fd = CHECK(dup(snapshot.fd));
 	loose.count = count;
 }
 
-void layers_open(const char *path)
+static void open_layer(uint32_t number, const char *path)
+{
+	layers.files[number] = open(path, O_RDONLY | O_CLOEXEC);
+	if (layers.files[number] < 0 || strlen(path) >= PATH_MAX)
+		die_errno("the snapshot needs %s", path);
+	strcpy(layers.names[number], path);
+}
+
+static void open_older_layers(char *const *paths)
+{
+	for (uint32_t i = 0; i < layers.table.count; i++) {
+		open_layer(i, paths[i]);
+		struct file_identity found = identity_of_file(layers.files[i]);
+		if (!is_same_file(&found, &layers.table.identities[i]))
+			die("%s is not the file that the snapshot was based on", paths[i]);
+	}
+}
+
+// Who may use this many CPUs and this much memory was decided for the first VM.
+static void check_size(void)
+{
+	struct snapshot_start first;
+	const struct snapshot_start *start = &snapshot.header->start;
+	if (pread(layers.files[0], &first, sizeof(first), 0) != sizeof(first) ||
+	    first.ram_size != start->ram_size || first.vcpu_count != start->vcpu_count)
+		die("the snapshot is damaged: the VM has another size than the first one");
+}
+
+void layers_open(const char *path, char *const *older, uint32_t older_count)
 {
 	struct layer_table *table = &layers.table;
 	if (snapshot.header->has_layers)
+		read_part(&table->count, sizeof(table->count), 0);
+	if (table->count != older_count) // which is less than MAX_LAYERS
+		die("%s is based on %u other files, but there are %u options -L", path,
+		    table->count, older_count);
+	if (snapshot.header->has_layers)
 		read_table();
-	if (!realpath(path, table->paths[table->count++]))
-		die_errno("snapshot %s", path);
-	for (uint32_t i = 0; i < table->count; i++) {
-		layers.files[i] = open(table->paths[i], O_RDONLY | O_CLOEXEC);
-		if (layers.files[i] < 0)
-			die_errno("the snapshot needs %s", table->paths[i]);
-	}
+	open_older_layers(older);
+	open_layer(table->count, path);
+	table->identities[table->count] = identity_of_file(layers.files[table->count]);
+	table->count++;
+	check_size();
 	if (snapshot.header->has_layers)
 		read_loose_page_list();
 }
@@ -112,6 +145,8 @@ void layers_map_disk(struct virtio_device *device)
 	layers.mapped_blocks += count;
 	if (!snapshot.header->has_layers)
 		return;
+	if (layers.mapped_blocks > snapshot.header->disk_block_count)
+		die("the snapshot is damaged: it has only a part of the disks");
 	const uint8_t *sources = &layers.table.disk_blocks[first_block];
 	for (uint64_t first = 0, end; first < count; first = end) {
 		for (end = first + 1; end < count && sources[end] == sources[first]; end++)

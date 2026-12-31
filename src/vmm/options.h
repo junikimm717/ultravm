@@ -2,6 +2,7 @@
 // The command line of fastvm.
 #pragma once
 #include "sandbox.h"
+#include "snapshot_start.h"
 #include "virtio.h"
 #include "vm.h"
 
@@ -24,6 +25,8 @@ struct options {
 	int held_count;
 	const char *snapshot_to_save;
 	const char *snapshot_to_restore;
+	char *older_layers[MAX_LAYERS]; // that this snapshot is based on, the oldest first
+	int older_layer_count;
 	int training_ms;
 	int first_host_cpu; // -1: do not pin
 	size_t disk_write_budget_mib;

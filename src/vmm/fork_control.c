@@ -7,8 +7,8 @@
 #include "snapshot.h"
 #include "util.h"
 
+#include <linux/limits.h>
 #include <poll.h>
-#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/eventfd.h>
@@ -22,6 +22,12 @@ void fork_control_prepare(const char *socket)
 {
 	fork_control.listen_fd = inherited_stream_socket('F', socket);
 	fork_control.wake_fd = CHECK(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK));
+}
+
+void fork_control_refuse(void)
+{
+	close(fork_control.listen_fd);
+	fork_control.listen_fd = -1;
 }
 
 static bool change_state(enum fork_state from, enum fork_state to)
@@ -59,43 +65,89 @@ void fork_control_end_rest(struct pause_times pause)
 
 // ---- on our thread
 
-// The name is that of the file when seen from the root directory.
-static int receive_file(int client, char *path, size_t size)
+struct request {
+	int client;
+	char name[PATH_MAX]; // of the new layer. Only for our own list
+	int reading_fd;      // the same file as snapshot.fd
+};
+
+static void close_file(int *fd)
 {
-	struct iovec data = {path, size - 1};
+	if (*fd >= 0)
+		close(*fd);
+	*fd = -1;
+}
+
+static bool receive_request(struct request *request)
+{
+	struct iovec data = {request->name, sizeof(request->name) - 1};
+	int fds[2];
 	union {
-		char space[CMSG_SPACE(sizeof(int))];
+		char space[CMSG_SPACE(sizeof(fds))];
 		struct cmsghdr aligned;
 	} control = {0};
 	struct msghdr message = {.msg_iov = &data,
 				 .msg_iovlen = 1,
 				 .msg_control = control.space,
 				 .msg_controllen = sizeof(control.space)};
-	int fd = -1;
-	ssize_t length = recvmsg(client, &message, MSG_CMSG_CLOEXEC);
-	if (length <= 0)
-		return -1;
-	path[length] = 0;
+	ssize_t length = recvmsg(request->client, &message, MSG_CMSG_CLOEXEC);
 	struct cmsghdr *header = CMSG_FIRSTHDR(&message);
-	if (header && header->cmsg_level == SOL_SOCKET && header->cmsg_type == SCM_RIGHTS)
-		memcpy(&fd, CMSG_DATA(header), sizeof(fd));
-	return fd;
+	if (length <= 0 || !header || header->cmsg_level != SOL_SOCKET ||
+	    header->cmsg_type != SCM_RIGHTS || header->cmsg_len != CMSG_LEN(sizeof(fds)))
+		return false;
+	request->name[length] = 0;
+	memcpy(fds, CMSG_DATA(header), sizeof(fds));
+	snapshot.fd = fds[0];
+	request->reading_fd = fds[1];
+	return true;
 }
 
-static void finish(int client, const char *path, uint64_t most_us)
+static void send_text(int client, const char *text)
 {
-	char report[256];
-	uint64_t start_time = monotonic_ns();
-	struct saved_changes saved = layers_finish_saving(path);
+	size_t length = strlen(text);
+	while (length) {
+		ssize_t sent = write(client, text, length);
+		if (sent <= 0)
+			return; // it has left, and will not miss this
+		text += sent;
+		length -= sent;
+	}
+}
+
+static void send_report(int client, const struct saved_changes *saved, uint64_t most_us)
+{
+	char line[300];
 	const struct pause_times *pause = &fork_control.pause;
-	int length = snprintf(report, sizeof(report),
-			      "freeze_us=%lu state_us=%lu copy_us=%lu before_us=%lu after_us=%lu "
-			      "chunks=%lu loose_pages=%lu disk_blocks=%lu in_pause=%lu bytes=%lu\n",
-			      pause->freeze_us, pause->state_us, pause->copy_us, most_us,
-			      (monotonic_ns() - start_time) / 1000, saved.chunks, saved.loose_pages,
-			      saved.disk_blocks, saved.pages_in_pause, saved.bytes);
-	if (write(client, report, length) != length)
-		perror("fastvm: cannot report");
+	snprintf(line, sizeof(line),
+		 "saved freeze_us=%lu state_us=%lu copy_us=%lu before_us=%lu chunks=%lu "
+		 "loose_pages=%lu disk_blocks=%lu in_pause=%lu bytes=%lu\n",
+		 pause->freeze_us, pause->state_us, pause->copy_us, most_us, saved->chunks,
+		 saved->loose_pages, saved->disk_blocks, saved->pages_in_pause, saved->bytes);
+	send_text(client, line);
+	for (uint32_t i = 0; i < layers.table.count; i++) {
+		send_text(client, layers.names[i]);
+		send_text(client, "\n");
+	}
+}
+
+static void send_failure(int client)
+{
+	char line[40];
+	snprintf(line, sizeof(line), "failed %d\n", snapshot.write_error);
+	send_text(client, line);
+}
+
+static void finish(struct request *request, uint64_t most_us)
+{
+	struct saved_changes saved = layers_finish_saving();
+	close_file(&snapshot.fd);
+	if (snapshot.write_error) {
+		send_failure(request->client);
+		return;
+	}
+	layers_adopt(request->name, request->reading_fd);
+	request->reading_fd = -1;
+	send_report(request->client, &saved, most_us);
 }
 
 // Returns false if the client has left before the VM was saved.
@@ -122,50 +174,50 @@ static bool give_up(void)
 	return has_ended;
 }
 
-// Returns whether the VM was saved.
-static bool serve(int client, const char *path)
+static void save(struct request *request)
 {
 	uint64_t most_us = 0;
-	changes_start_recording();
 	change_state(FORK_IDLE, FORK_WANTED);
+	send_text(request->client, "ready\n");
 	for (;;) {
-		if (!wait_for_vcpu(client) && give_up())
-			return false;
+		if (!wait_for_vcpu(request->client) && give_up())
+			return;
 		if (fork_control.state == FORK_WORKING) {
 			uint64_t start_time = monotonic_ns();
-			bool is_possible = layers_save_most();
+			layers_save_most();
 			most_us = (monotonic_ns() - start_time) / 1000;
-			change_state(FORK_WORKING, is_possible ? FORK_READY : FORK_IDLE);
-			if (!is_possible)
-				return false;
+			change_state(FORK_WORKING, snapshot.write_error ? FORK_IDLE : FORK_READY);
+			if (snapshot.write_error) {
+				send_failure(request->client);
+				return;
+			}
 		} else if (fork_control.state == FORK_SAVED) {
-			finish(client, path, most_us);
+			finish(request, most_us);
 			change_state(FORK_SAVED, FORK_IDLE);
-			return true;
+			return;
 		}
 	}
 }
 
 void *fork_control_thread(void *unused)
 {
-	static char path[PATH_MAX];
+	static struct request request;
 	(void)unused;
 	for (;;) {
 		struct pollfd event = {.fd = fork_control.listen_fd, .events = POLLIN};
 		if (poll(&event, 1, -1) <= 0)
 			continue;
-		int client = accept4(fork_control.listen_fd, NULL, NULL, SOCK_CLOEXEC);
-		if (client < 0)
+		request.client = accept4(fork_control.listen_fd, NULL, NULL, SOCK_CLOEXEC);
+		if (request.client < 0)
 			continue;
-		snapshot.fd = receive_file(client, path, sizeof(path));
-		if (snapshot.fd >= 0) {
-			bool is_saved = serve(client, path);
+		if (receive_request(&request)) {
+			changes_start_recording();
+			save(&request);
 			changes_stop_recording();
-			if (!is_saved)
-				close(snapshot.fd);
-			snapshot.fd = -1;
+			close_file(&snapshot.fd);
+			close_file(&request.reading_fd);
 		}
-		close(client);
+		close(request.client);
 	}
 	return NULL;
 }

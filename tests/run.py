@@ -19,6 +19,8 @@ import time
 
 sys.dont_write_bytecode = True  # no __pycache__ next to the sources
 
+import branch_attacks  # noqa: E402, F401 - adds its checks
+import branches  # noqa: E402, F401 - adds its checks
 import copying  # noqa: E402, F401 - adds its checks
 import forward  # noqa: E402, F401 - adds its checks
 import growth  # noqa: E402, F401 - adds its checks

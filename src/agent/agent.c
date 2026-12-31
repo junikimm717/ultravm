@@ -76,10 +76,11 @@ static void __attribute__((noreturn)) serve_clients(void)
 }
 
 // Has the hypervisor save the VM as it is now. Every VM started from that snapshot continues with
-// the return from this function.
-static int take_snapshot(void)
+// the return from this function. The file says what happens to this one: "snapshot" ends it, and
+// with "fork" it goes on.
+static int save_vm(const char *file)
 {
-	int control = open("/sys/kernel/fastvm/snapshot", O_WRONLY, 0);
+	int control = open(file, O_WRONLY, 0);
 	if (control < 0)
 		return 0;
 	int written = write(control, "1", 1) == 1;
@@ -99,13 +100,15 @@ int main(int argc, char **argv)
 		return prepare_disk();
 	if (argc == 2 && !strcmp(argv[1], "shut-down"))
 		return shut_down();
+	if (argc == 2 && !strcmp(argv[1], "fork"))
+		return !save_vm("/sys/kernel/fastvm/fork");
 	start_direct_service(); // before the snapshot, so that every VM has it from the start
 	port_changes = syscall(__NR_epoll_create1, 0);
 	if (!accept_next_client()) {
 		dprintf(2, "fvm-agent: no channel to the host; start the VM with -x\n");
 		return 1;
 	}
-	if (argc > 1 && !strcmp(argv[1], "snapshot") && !take_snapshot()) {
+	if (argc > 1 && !strcmp(argv[1], "snapshot") && !save_vm("/sys/kernel/fastvm/snapshot")) {
 		dprintf(2, "fvm-agent: taking the snapshot failed: error %d\n", errno);
 		return 1;
 	}

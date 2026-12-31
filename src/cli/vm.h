@@ -7,6 +7,7 @@
 #include <sys/types.h>
 
 #include "gatekeeper.h"
+#include "origin.h"
 
 struct vm_options {
 	const char *network;      // for fastvm -n; NULL: none
@@ -27,13 +28,21 @@ struct vm {
 	int blocked_log;              // of the gatekeeper, or -1
 };
 
-// Both of the following wait until the limits allow another VM.
-
 // Starts a VM for one client, which ends when that disconnects. Sets *channel to the connection.
-struct vm start_private_vm(const char *snapshot, const struct vm_options *options, int *channel);
+// Waits until the limits allow another VM.
+struct vm start_private_vm(const struct origin *origin, const struct vm_options *options,
+			   int *channel);
 
-// Starts a VM that stays, and that connect_to_vm() can find.
-struct vm start_named_vm(const char *snapshot, const struct vm_options *options, const char *name);
+// Starts a VM that stays, and that connect_to_vm() can find. Its place is from reserve_places().
+struct vm start_named_vm(const struct origin *origin, const struct vm_options *options,
+			 const char *name, int place);
+
+// Waits until the limits allow this many VMs that are started like this.
+void reserve_places(int *places, int count, const struct origin *origin,
+		    const struct vm_options *options);
+
+// Exits with a message if there is a running VM of this name.
+void refuse_name_in_use(const char *name);
 
 // Until programs in the VM can reach the allowed servers. Returns false if that did not work.
 bool wait_for_servers(const struct vm *vm);
@@ -52,17 +61,14 @@ int connect_to_vm(const char *name);
 // Returns -1 if there is no running VM of that name.
 int connect_directly(const char *name);
 
-// Writes the path of the snapshot that a VM was started from.
-void read_snapshot_path(char *path, size_t size, const char *name);
-
 // Writes the path of the disk if the VM has its own. Returns whether it does.
 bool read_disk_path(char *path, size_t size, const char *name);
 
-// Exits with a message if this cannot be the name of a VM.
-void check_vm_name(const char *name);
-
 // Without any warning for the programs in it.
 void stop_vm(const char *name);
+
+// Calls the function for each VM that was started with a name, also if it has ended by itself.
+void for_each_vm(void (*function)(const char *name, bool is_running));
 
 // Prints those that are running or have ended, except for ended ones with a disk of their own.
 void list_vms(void);

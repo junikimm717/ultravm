@@ -12,7 +12,7 @@ root=$PWD
 duration=${1:-60}
 logs=build/fuzz
 
-make -s build/tests/devices build/tests/channel build/tests/vsock
+make -s build/tests/devices build/tests/channel build/tests/vsock build/tests/snapshot
 
 # Things that the generated input cannot find, because nothing crashes
 build/tests/channel
@@ -41,9 +41,11 @@ fuzz sequential corpus "${processes[sequential]}" &
 fuzz channel corpus-channel "${processes[channel]}" CHANNEL=1 &
 fuzz direct corpus-direct "${processes[direct]}" DIRECT=1 &
 fuzz race corpus-race "${processes[race]}" RACE=1 &
+result=0
+# Damaged snapshots. Fewer processes, because each case starts another one
+build/tests/snapshot "$duration" 2 | sed 's/^/snapshot: /' || result=1
 wait
 
-result=0
 for kind in "${!processes[@]}"; do
     inputs=$(awk '/^Done [0-9]/ { sum += $2 } END { print sum + 0 }' "$logs/$kind"/fuzz-*.log)
     finished=$(count_in "$kind" '^Done')

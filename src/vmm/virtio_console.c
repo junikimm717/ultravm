@@ -318,7 +318,6 @@ void virtio_console_connect(struct virtio_device *device, const char *specificat
 
 void virtio_console_add(const char *specification)
 {
-	struct virtio_device *device =
-	    virtio_add_device(VIRTIO_ID_CONSOLE, FEATURE(VIRTIO_CONSOLE_F_MULTIPORT));
+	struct virtio_device *device = virtio_add_device(VIRTIO_ID_CONSOLE, CONSOLE_FEATURES);
 	virtio_console_connect(device, specification);
 }

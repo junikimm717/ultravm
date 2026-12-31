@@ -9,6 +9,15 @@
 
 #define NETWORK_QUEUE_COUNT 2
 
+// All that the card may offer to the guest. The second group needs a tap device.
+#define NETWORK_FEATURES                                                                           \
+	(FEATURE(VIRTIO_F_VERSION_1) | FEATURE(VIRTIO_NET_F_MAC) |                                 \
+	 FEATURE(VIRTIO_NET_F_MRG_RXBUF) | FEATURE(VIRTIO_NET_F_MTU))
+#define NETWORK_OFFLOAD_FEATURES                                                                   \
+	(FEATURE(VIRTIO_NET_F_CSUM) | FEATURE(VIRTIO_NET_F_GUEST_CSUM) |                           \
+	 FEATURE(VIRTIO_NET_F_GUEST_TSO4) | FEATURE(VIRTIO_NET_F_GUEST_TSO6) |                     \
+	 FEATURE(VIRTIO_NET_F_HOST_TSO4) | FEATURE(VIRTIO_NET_F_HOST_TSO6))
+
 // Every frame in the rings starts with this header, which describes checksums and segmentation.
 #define NET_HEADER_SIZE sizeof(struct virtio_net_hdr_v1)
 #define MAX_FRAME_SIZE                                                                             \

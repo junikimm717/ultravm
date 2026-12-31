@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Saves a running VM to a snapshot, when the guest asks for it (-s).
 #define _GNU_SOURCE
-#include "cmos.h"
 #include "fork_control.h"
 #include "layers.h"
 #include "snapshot.h"
 #include "trace.h"
 #include "tsc.h"
+#include "uart.h"
 #include "util.h"
 #include "vcpu.h"
-#include "virtio_console.h"
-#include "virtio_vsock.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -18,7 +16,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 static struct {
@@ -121,24 +118,14 @@ static void save_clocks(struct snapshot_header *header)
 
 static void save_devices(struct snapshot_header *header)
 {
+	devices_save(&header->devices);
 	for (unsigned i = 0; i < ARRAY_SIZE(header->irqchips); i++) {
 		header->irqchips[i].chip_id = i;
 		CHECK(ioctl(vm.fd, KVM_GET_IRQCHIP, &header->irqchips[i]));
 	}
-	header->devices = devices;
-	header->uart = uart.registers;
-	header->cmos_index = cmos_index;
-	header->channel_port_ready = byte_channel.port_ready;
-	header->channel_may_accept = byte_channel.may_accept;
-	for (int i = 0; i < devices.count; i++) {
-		struct stat status;
-		if (devices.list[i].type != VIRTIO_ID_BLOCK || devices.list[i].disk.private_copy)
-			continue;
-		CHECK(fstat(devices.list[i].fd, &status));
-		header->disks[i].size = status.st_size;
-		header->disks[i].modified_sec = status.st_mtim.tv_sec;
-		header->disks[i].modified_nsec = status.st_mtim.tv_nsec;
-	}
+	for (int i = 0; i < devices.count; i++)
+		if (devices.list[i].type == VIRTIO_ID_BLOCK && !devices.list[i].disk.private_copy)
+			header->disks[i].identity = identity_of_file(devices.list[i].fd);
 }
 
 bool snapshot_page_is_zero(const uint8_t *page)
@@ -215,26 +202,6 @@ static void thaw_vm(int requesting_vcpu)
 	vcpu_continue_others();
 }
 
-static void save_open_ports(struct snapshot_header *header)
-{
-	header->open_port_count = 0;
-	for (int i = 0; i < VSOCK_MAX_CONNECTIONS; i++)
-		if (vsock.connections[i].fd >= 0)
-			header->open_ports[header->open_port_count++] =
-			    vsock.connections[i].host_port;
-	header->next_host_port = vsock.next_host_port;
-}
-
-void snapshot_write_header(void)
-{
-	struct snapshot_header *header = snapshot.header;
-	snapshot_write(snapshot.vcpus, vm.vcpu_count * sizeof(*snapshot.vcpus), sizeof(*header));
-	// The magic number goes last, so that a partial file is not taken for a snapshot
-	const size_t magic_size = sizeof(header->start.magic);
-	snapshot_write((uint8_t *)header + magic_size, sizeof(*header) - magic_size, magic_size);
-	snapshot_mark_valid();
-}
-
 // The registers that the original had are those that we know as well.
 void snapshot_prepare_saving_clone(void)
 {
@@ -260,7 +227,6 @@ void snapshot_save_and_continue(int requesting_vcpu)
 	uint64_t frozen_time = monotonic_ns();
 	if (fork_control_begin_rest()) {
 		save_state();
-		save_open_ports(snapshot.header);
 		uint64_t state_time = monotonic_ns();
 		layers_save_rest();
 		fork_control_end_rest((struct pause_times){
@@ -281,10 +247,10 @@ void snapshot_save(int requesting_vcpu)
 	uint64_t start_time = monotonic_ns();
 	freeze_vm(requesting_vcpu);
 	save_state();
-	header->vcpu_count = vm.vcpu_count;
-	header->start.ram_size = guest_memory.size;
 	uint64_t used = save_ram(header);
 	snapshot_write_header();
+	if (snapshot.write_error)
+		die("cannot write the snapshot (%s)", strerror(snapshot.write_error));
 	fprintf(stderr, "fastvm: snapshot saved, %lu MiB of %lu MiB RAM in use, %.0f ms\n",
 		used >> 20, guest_memory.size >> 20, (monotonic_ns() - start_time) / 1e6);
 	vm_exit(0);

@@ -27,7 +27,8 @@
 
 #define IMAGE_ARGUMENT \
 	"IMAGE is the name or ID of an image (see: fvm image ls), the name of a setup (see: fvm\n" \
-	"new --help), or the path of a snapshot file.\n"
+	"new --help) or of a checkpoint (see: fvm checkpoint --help), or the path of a snapshot\n" \
+	"file.\n"
 
 const char help_overview[] =
 	"usage: fvm COMMAND ...\n"
@@ -47,6 +48,13 @@ const char help_overview[] =
 	"  fvm save NAME IMAGE               make an image from it, to start others like it\n"
 	"  fvm ls                            list these VMs\n"
 	"  fvm stop NAME                     throw it away\n"
+	"\n"
+	"Trying several things from the same point, with all programs still running:\n"
+	"  fvm fork NAME NEW_NAME...         more VMs that go on from where this one is\n"
+	"  fvm checkpoint NAME NEW_NAME      keep how it is now, to start VMs from it later\n"
+	"  fvm start CHECKPOINT NAME         or fvm run CHECKPOINT -- COMMAND...\n"
+	"  fvm rm CHECKPOINT                 delete it\n"
+	"  fvm tree                          which VMs and checkpoints come from which\n"
 	"\n"
 	"A VM that also stays after it was stopped:\n"
 	"  fvm start --keep [OPTIONS] IMAGE NAME\n"
@@ -162,6 +170,50 @@ const char help_save[] =
 	"\n"
 	"  -t SECONDS     give up copying after this time; the exit status is then 124\n";
 
+const char help_fork[] =
+	"usage: fvm fork [OPTIONS] NAME NEW_NAME...\n"
+	"\n"
+	"Starts more VMs, which go on from where a running one is: with its files, its memory and\n"
+	"its running programs. The original stands still for about a millisecond. From then on\n"
+	"they do not notice each other, and each can be forked again.\n"
+	"\n"
+	"  fvm start dev job1\n"
+	"  fvm exec job1 -- ./install.sh\n"
+	"  fvm fork job1 try-a try-b         two copies of it, where that is done already\n"
+	"\n"
+	"Commands that somebody runs with fvm exec at that moment end in the new VMs, and so do\n"
+	"their network connections. Programs in the background go on. The new VMs may do what\n"
+	"the original may (-n, --allow, -q), unless you choose something else:\n"
+	"\n"
+	"  -t SECONDS     give up saving after this time (default: 60)\n"
+	VM_OPTIONS
+	"\n"
+	"Not for VMs with a disk of their own (--keep).\n";
+
+const char help_checkpoint[] =
+	"usage: fvm checkpoint [-t SECONDS] NAME CHECKPOINT\n"
+	"\n"
+	"Keeps how a running VM is now, with its memory and all running programs. The VM goes\n"
+	"on. Any number of VMs can start from it later, also after this computer was restarted:\n"
+	"\n"
+	"  fvm checkpoint job1 installed\n"
+	"  fvm start installed job2          use it like an image\n"
+	"  fvm rm installed\n"
+	"\n"
+	"It takes up to as much space as the VM uses memory, but less if it was saved before.\n"
+	"Everything in the memory is in there, also passwords and keys.\n"
+	"\n"
+	"It only works on this computer, and with this version of fvm. To keep the files of a VM\n"
+	"for longer, use fvm save.\n"
+	"\n"
+	"  -t SECONDS     give up after this time (default: 60)\n";
+
+const char help_tree[] =
+	"usage: fvm tree\n"
+	"\n"
+	"Shows which running VMs and checkpoints come from which. Those in between that do not\n"
+	"exist any more are marked as gone.\n";
+
 const char help_stop[] =
 	"usage: fvm stop NAME\n"
 	"\n"
@@ -175,7 +227,7 @@ const char help_rm[] =
 	"usage: fvm rm NAME\n"
 	"\n"
 	"Deletes a VM that was made with 'fvm start --keep', with everything on its disk. It must\n"
-	"not be running.\n";
+	"not be running. Also deletes checkpoints. VMs that were started from one go on.\n";
 
 const char help_ls[] =
 	"usage: fvm ls\n"

@@ -18,6 +18,7 @@
 #include "fvm.h"
 #include "home.h"
 #include "image.h"
+#include "vm_files.h"
 
 #define SHUT_DOWN_TIME_LIMIT 20 // seconds. The agent kills programs after 10
 #define END_TIME_LIMIT 10       // seconds until the memory of a killed VM is free

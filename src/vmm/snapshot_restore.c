@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Starts a copy of a VM from a snapshot (-r).
 #define _GNU_SOURCE
-#include "cmos.h"
 #include "cpuid.h"
 #include "layers.h"
 #include "network_backend.h"
@@ -22,9 +21,9 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/random.h>
-#include <sys/stat.h>
 #include <time.h>
 
+#define SECTOR_SIZE 512
 #define SEED_WORDS 8
 #define TIME_WORDS 3
 
@@ -80,27 +79,37 @@ void snapshot_renew_resume_information(void)
 static void restore_disk(struct virtio_device *device, const struct saved_disk *saved,
 			 char *replacement)
 {
-	struct stat status;
 	bool writes_to_file = replacement && virtio_blk_take_option(replacement, ",rw");
 	const char *path = replacement ? replacement : saved->path;
 	// Locked before we compare: another VM may have changed it until now
 	device->fd =
 	    writes_to_file ? virtio_blk_open_for_writing(path) : open(path, O_RDONLY | O_CLOEXEC);
-	if (device->fd < 0 || fstat(device->fd, &status))
+	if (device->fd < 0)
 		die_errno("disk %s", path);
-	if (status.st_size != saved->size || status.st_mtim.tv_sec != saved->modified_sec ||
-	    status.st_mtim.tv_nsec != saved->modified_nsec)
+	struct file_identity identity = identity_of_file(device->fd);
+	if (!is_same_file(&identity, &saved->identity))
 		die("disk %s has changed since the snapshot was taken, take the snapshot again",
 		    path);
+	if (device->disk.sectors > (uint64_t)identity.size / SECTOR_SIZE)
+		die("the snapshot is damaged: disk %s is smaller", path);
 	if (!writes_to_file)
 		virtio_blk_use_private_copy(device);
 	layers_map_disk(device);
 }
 
+// Returns null for the path in the snapshot. But once there is a -d, that is never used: whoever
+// says which files the VM may have must not get others.
+static char *choose_disk(const struct restored_connections *connections, int number)
+{
+	if (!connections->disk_count && !snapshot.header->has_layers)
+		return NULL;
+	if (number >= connections->disk_count)
+		die("the snapshot has more disks than there are options -d");
+	return connections->disks[number];
+}
+
 static void restore_channel(struct virtio_device *device, const char *specification)
 {
-	byte_channel.port_ready = snapshot.header->channel_port_ready;
-	byte_channel.may_accept = snapshot.header->channel_may_accept;
 	virtio_console_connect(device, specification ? specification : "none");
 	if (byte_channel.port_ready)
 		virtio_console_announce_client(device->fd >= 0);
@@ -111,15 +120,12 @@ void snapshot_restore_devices(const struct restored_connections *connections)
 	const struct snapshot_header *header = snapshot.header;
 	bool has_network = false, has_channel = false, has_direct = false;
 	int disk_count = 0;
-	devices = header->devices;
+	devices_load(&header->devices);
 	for (int i = 0; i < devices.count; i++) {
 		struct virtio_device *device = &devices.list[i];
-		virtio_init_host_side(device, true);
 		if (device->type == VIRTIO_ID_BLOCK) {
-			bool is_replaced = disk_count < connections->disk_count;
 			restore_disk(device, &header->disks[i],
-				     is_replaced ? connections->disks[disk_count] : NULL);
-			disk_count++;
+				     choose_disk(connections, disk_count++));
 		} else if (device->type == VIRTIO_ID_CONSOLE) {
 			has_channel = true;
 			restore_channel(device, connections->channel);
@@ -127,8 +133,9 @@ void snapshot_restore_devices(const struct restored_connections *connections)
 			has_direct = true;
 			virtio_vsock_connect(device,
 					     connections->direct ? connections->direct : "none");
-			virtio_vsock_forget_clients(header->open_ports, header->open_port_count,
-						    header->next_host_port);
+			virtio_vsock_forget_clients(header->devices.open_ports,
+						    header->devices.open_port_count,
+						    header->devices.next_host_port);
 		} else {
 			has_network = true;
 			network_reconnect(device, connections->network);
@@ -142,8 +149,6 @@ void snapshot_restore_devices(const struct restored_connections *connections)
 		die("the snapshot has only %d disks", disk_count);
 	if (network_is_wanted(connections->network) && !has_network)
 		die("the snapshot was taken without -n, so it is not possible now");
-	uart.registers = header->uart;
-	cmos_index = header->cmos_index;
 	create_seed();
 	trace_mark("devices", 0);
 }
@@ -245,6 +250,7 @@ static void restore_vcpu(int id)
 	struct saved_vcpu *saved = &snapshot.vcpus[id];
 	vcpu_open(id);
 	int fd = vm.vcpus[id].fd;
+	cpuid_hide_virtualization(&saved->cpuid.header);
 	CHECK(ioctl(fd, KVM_SET_CPUID2, &saved->cpuid));
 	CHECK(ioctl(fd, KVM_SET_SREGS, &saved->sregs));
 	CHECK(ioctl(fd, KVM_SET_XCRS, &saved->xcrs));
