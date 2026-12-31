@@ -24,3 +24,7 @@ int new_setup(char **arguments);
 int allow_servers(char **arguments);
 int change_setup(char **arguments);
 int show_setups(char **arguments);
+
+// All setups that can be used in this directory, and all settings that one can have.
+void for_each_setup(void (*function)(const char *name));
+void for_each_setting(void (*function)(const char *name, const char *meaning));

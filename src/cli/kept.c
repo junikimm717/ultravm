@@ -148,7 +148,7 @@ static bool is_running(const char *name)
 	return connection >= 0;
 }
 
-void list_kept_vms(void)
+void for_each_kept_vm(void (*function)(const char *name))
 {
 	char path[PATH_MAX];
 	snprintf(path, sizeof(path), "%s/" VM_DIRECTORY, fvm_home());
@@ -160,8 +160,18 @@ void list_kept_vms(void)
 			continue;
 		*extension = '\0';
 		if (!is_running(entry->d_name))
-			printf("%s\tstopped, kept\n", entry->d_name);
+			function(entry->d_name);
 	}
 	if (directory)
 		closedir(directory);
+}
+
+static void list_kept_vm(const char *name)
+{
+	printf("%s\tstopped, kept\n", name);
+}
+
+void list_kept_vms(void)
+{
+	for_each_kept_vm(list_kept_vm);
 }

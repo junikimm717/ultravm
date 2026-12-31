@@ -363,3 +363,17 @@ int show_setups(char **arguments)
 	printf("To see the settings of one: fvm show NAME\n");
 	return 0;
 }
+
+void for_each_setup(void (*function)(const char *name))
+{
+	if (find_file())
+		toml_read(&file);
+	for (int i = 0; i < file.section_count; i++)
+		function(file.sections[i].name);
+}
+
+void for_each_setting(void (*function)(const char *name, const char *meaning))
+{
+	for (size_t i = 0; i < SETTING_COUNT; i++)
+		function(settings[i].name, settings[i].meaning);
+}

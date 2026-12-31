@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "../agent/protocol.h"
+#include "complete.h"
 #include "copy.h"
 #include "files.h"
 #include "fork.h"
@@ -42,6 +43,7 @@ struct subcommand {
 	int min_arguments, max_arguments; // max: -1 for any number
 	int (*run)(struct options *options, char **arguments);
 	const char *help;
+	unsigned completed[2]; // what the first two arguments can be, for complete()
 };
 
 static void choose_shell(struct options *options)
@@ -293,30 +295,32 @@ static int version(struct options *options, char **arguments)
 }
 
 static const struct subcommand subcommands[] = {
-    {"run", 1, -1, run, help_run},
-    {"start", 1, 2, start, help_start},
-    {"exec", 1, -1, exec, help_exec},
-    {"cp", 2, 2, copy_command, help_cp},
-    {"stop", 1, 1, stop, help_stop},
-    {"save", 2, 2, save, help_save},
-    {"forward", 1, 17, forward, help_forward},
-    {"ls", 0, 0, list, help_ls},
-    {"limits", 0, 2, limits, help_limits},
-    {"init", 0, 0, init, help_init},
-    {"version", 0, 0, version, help_version},
-    {"rm", 1, 1, rm, help_rm},
-    {"new", 2, 2, new, help_new},
-    {"allow", 2, -1, allow, help_allow},
-    {"set", 3, -1, set, help_set},
-    {"show", 0, 1, show, help_show},
-    {"tree", 0, 0, tree, help_tree},
-    {"fork", 2, MAX_BRANCHES, fork_command, help_fork},
-    {"checkpoint", 2, 2, checkpoint, help_checkpoint},
+    {"run", 1, -1, run, help_run, {SOURCES}},
+    {"start", 1, 2, start, help_start, {SOURCES | KEPT_VMS}},
+    {"exec", 1, -1, exec, help_exec, {RUNNING_VMS}},
+    {"cp", 2, 2, copy_command, help_cp, {PATHS, PATHS}},
+    {"stop", 1, 1, stop, help_stop, {RUNNING_VMS | DEAD_VMS}},
+    {"save", 2, 2, save, help_save, {RUNNING_VMS, IMAGES}},
+    {"forward", 1, 17, forward, help_forward, {RUNNING_VMS}},
+    {"ls", 0, 0, list, help_ls, {0}},
+    {"limits", 0, 2, limits, help_limits, {LIMITS, LIMITS}},
+    {"init", 0, 0, init, help_init, {0}},
+    {"version", 0, 0, version, help_version, {0}},
+    {"rm", 1, 1, rm, help_rm, {KEPT_VMS | CHECKPOINTS}},
+    {"new", 2, 2, new, help_new, {0, IMAGES}},
+    {"allow", 2, -1, allow, help_allow, {SETUPS}},
+    {"set", 3, -1, set, help_set, {SETUPS, SETTINGS}},
+    {"show", 0, 1, show, help_show, {SETUPS}},
+    {"tree", 0, 0, tree, help_tree, {0}},
+    {"fork", 2, MAX_BRANCHES, fork_command, help_fork, {RUNNING_VMS}},
+    {"checkpoint", 2, 2, checkpoint, help_checkpoint, {RUNNING_VMS}},
 };
+
+#define SUBCOMMAND_COUNT (sizeof(subcommands) / sizeof(*subcommands))
 
 static const struct subcommand *find_subcommand(const char *name)
 {
-	for (size_t i = 0; i < sizeof(subcommands) / sizeof(*subcommands); i++) {
+	for (size_t i = 0; i < SUBCOMMAND_COUNT; i++) {
 		if (!strcmp(subcommands[i].name, name))
 			return &subcommands[i];
 	}
@@ -355,6 +359,15 @@ static int record_start(struct options *options, const char *snapshot, const cha
 	return status;
 }
 
+static void complete_words(char **words)
+{
+	struct completed_command commands[SUBCOMMAND_COUNT];
+	for (size_t i = 0; i < SUBCOMMAND_COUNT; i++)
+		commands[i] = (struct completed_command){subcommands[i].name, subcommands[i].help,
+							 subcommands[i].completed};
+	complete(commands, SUBCOMMAND_COUNT, words);
+}
+
 // Commands that are not in the help, because only fvm-image needs them.
 static void help_fvm_image(struct options *options, int argc, char **argv)
 {
@@ -375,6 +388,10 @@ int main(int argc, char **argv)
 	}
 	if (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h") || !strcmp(argv[1], "help")) {
 		fputs(help_overview, stdout);
+		return 0;
+	}
+	if (!strcmp(argv[1], "complete")) { // not in the help: for src/completion/
+		complete_words(argv + 2);
 		return 0;
 	}
 	if (!strcmp(argv[1], "image"))

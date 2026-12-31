@@ -38,6 +38,7 @@ mapfile -t python_files < <(with_interpreter 'python3')
 mapfile -d '' -t python_modules < <(repository_files -name '*.py')
 mapfile -t python_files < <(printf '%s\n' "${python_files[@]}" "${python_modules[@]}" | sort -u)
 mapfile -t shell_files < <(with_interpreter 'bash|sh')
+shell_files+=(src/completion/fvm.bash)
 
 ruff=("$tools/ruff")
 ruff_options=(--isolated --no-cache --line-length 100)

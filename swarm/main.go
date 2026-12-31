@@ -64,12 +64,15 @@ var commands = []command{
 	{"leash", leashCommand},
 }
 
+// showHelp is a variable for complete.go, which wants the flags and not the text.
+var showHelp = func(flags *flag.FlagSet, usage string) {
+	fmt.Fprint(flags.Output(), usage)
+	flags.PrintDefaults()
+}
+
 func newFlags(name, usage string) *flag.FlagSet {
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
-	flags.Usage = func() {
-		fmt.Fprint(flags.Output(), usage)
-		flags.PrintDefaults()
-	}
+	flags.Usage = func() { showHelp(flags, usage) }
 	return flags
 }
 
@@ -237,6 +240,10 @@ func main() {
 	}
 	if os.Args[1] == "--help" || os.Args[1] == "-h" || os.Args[1] == "help" {
 		io.WriteString(os.Stdout, usage)
+		return
+	}
+	if os.Args[1] == "complete" { // not in the help: for src/completion/
+		complete(os.Stdout, os.Args[2:])
 		return
 	}
 	for _, c := range commands {

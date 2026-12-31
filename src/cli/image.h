@@ -17,6 +17,9 @@ const char *find_snapshot(const char *name_or_file);
 // Whether the name means an image to find_snapshot(), or could do so.
 bool is_image(const char *name);
 
+// Their names. One can have several.
+void for_each_image(void (*function)(const char *name));
+
 // The same for the disk of an image or of a VM that keeps its own: the disk has the same name as
 // the snapshot, but for its end. Returns NULL if this is any other file.
 const char *disk_of_snapshot(const char *snapshot);

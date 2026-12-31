@@ -23,5 +23,8 @@ int stop_kept_vm(const char *name, const char *disk, const struct guest_command 
 // Deletes a VM that is not running, with its disk.
 void remove_kept_vm(const char *name);
 
-// Prints those that are not running.
+// Those that are not running.
+void for_each_kept_vm(void (*function)(const char *name));
+
+// Prints them.
 void list_kept_vms(void);

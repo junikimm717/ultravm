@@ -192,6 +192,8 @@ host with the agent in the VM:
   links, and `fvm` does not use one that belongs to another user. But it does choose the image and the servers that the VM can reach.
 - To copy a directory out of a VM, `fvm cp` receives an archive that the guest made, and unpacks it with the host's `tar`, always into a
   new directory. A single file only gets the name that you gave. The content can still be hostile: symbolic links that point elsewhere, build scripts, git hooks.
+- Tab completion of `fvm cp NAME:PATH` puts file names from the VM on your command line. It only offers those without spaces or characters
+  that could start a command.
 - `fvm cp` has no size limit, so a guest can fill your disk with it. `-t` limits how long it takes.
 - `ultravm --on` sends the input to other machines over `ssh`, and unpacks what comes back in the same way. Workers there listen on a
   Unix socket that only your user can open.

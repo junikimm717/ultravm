@@ -27,6 +27,15 @@ editors, Ctrl-C and resizing the window work. Other programs that need a termina
 
 At a terminal, `fvm` also prints how long the VM took to start: ⚡ is below 15 ms, 🚀 30, 🐇 100, 🚲 500, 🐢 2000, and 🐌 is slower.
 
+## Tab completion
+
+Tab completes commands, options, and the names of VMs, images, checkpoints and setups, in bash, zsh and fish. With `fvm cp job1:/etc/`, it
+also completes files in the VM. File names with characters that mean something to a shell, such as spaces, are left out there, because the
+VM decides what they are.
+
+The installer puts it in place for `fvm` and `ultravm`. bash needs the package `bash-completion`, and a new shell. zsh does not look below
+`~/.local`; the installer says which line to add to `~/.zshrc`.
+
 ## A VM that stays
 
     fvm start -n user dev job1

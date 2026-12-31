@@ -53,6 +53,7 @@ from harness import (  # noqa: E402
     wait_until_no_children,
 )
 
+import completion  # noqa: E402, F401 - adds its checks
 import images  # noqa: E402, F401 - adds its checks
 
 # Commands in a fresh VM

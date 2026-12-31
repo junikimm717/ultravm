@@ -27,6 +27,7 @@ release/*.sh release/Containerfile release/date release/sources.sha256
 scripts/*.py scripts/*.sh scripts/lint-requirements.txt scripts/ci/*.sh
 src/agent/*.c src/agent/*.h
 src/cli/*.c src/cli/*.h src/cli/*.py src/cli/*.sh src/cli/fvm-image
+src/completion/fvm.*
 src/vmm/*.c src/vmm/*.h
 tests/*.c tests/*.py tests/*.sh
 tests/fuzz/*.c tests/fuzz/*.h tests/fuzz/*.py tests/fuzz/*.sh
@@ -126,7 +127,7 @@ def check_licence(checker, path, lines):
     name = path.relative_to(ROOT).as_posix()
     if name in NO_LICENCE or path.suffix in NO_LICENCE_SUFFIXES:
         return
-    at = 1 if lines and lines[0].startswith(("#!", "<!DOCTYPE")) else 0
+    at = 1 if lines and lines[0].startswith(("#!", "<!DOCTYPE", "#compdef")) else 0
     if len(lines) <= at or LICENCE not in lines[at]:
         checker.report(path, at + 1, f"this line must be a comment with {LICENCE}")
         return

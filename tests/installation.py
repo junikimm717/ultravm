@@ -8,6 +8,14 @@ import subprocess
 
 from harness import IMAGE, ROOT, check, expect, succeeded
 
+COMPLETION_FILES = (
+    "bash-completion/completions/fvm",
+    "bash-completion/completions/ultravm",
+    "zsh/site-functions/_fvm",
+    "fish/vendor_completions.d/fvm.fish",
+    "fish/vendor_completions.d/ultravm.fish",
+)
+
 
 def release_of(test):
     """An unpacked release with the programs under test, which may come from an installation."""
@@ -23,6 +31,7 @@ def release_of(test):
         shutil.copy(ROOT / name, release)
     for name in ("docs", "images"):
         shutil.copytree(ROOT / name, release / name)
+    shutil.copytree(ROOT / "src/completion", release / "lib/completion")
     checksums = "find . -type f ! -name SHA256SUMS -exec sha256sum {} + > SHA256SUMS"
     subprocess.run(checksums, shell=True, cwd=release, check=True)
     return release
@@ -59,9 +68,11 @@ def check_installing_below_a_prefix(test):
     runs_a_vm(place / "one/bin/fvm")
     (place / "one").rename(place / "two")
     runs_a_vm(place / "two/bin/fvm")
+    for file in COMPLETION_FILES:
+        expect((place / "two/share" / file).is_file(), True, f"whether {file} is there")
     (place / "two/bin/other").touch()
     succeeded(install(test, "--prefix=two", "--uninstall", where=place))
-    expect(files_below(place), ["two", "two/bin", "two/bin/other", "two/lib"])
+    expect(files_below(place), ["two", "two/bin", "two/bin/other", "two/lib", "two/share"])
 
 
 @check("installing commands and programs into separate directories, for a package")
@@ -82,7 +93,7 @@ def check_installing_into_separate_directories(test):
 
 @check("installing does not replace what belongs to others")
 def check_installing_does_not_replace_what_belongs_to_others(test):
-    for existing in ("bin/fvm", "lib/fvm/precious"):
+    for existing in ("bin/fvm", "lib/fvm/precious", "share/zsh/site-functions/_fvm"):
         prefix = test.scratch / existing.replace("/", "-")
         file = prefix / existing
         file.parent.mkdir(parents=True)

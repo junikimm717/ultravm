@@ -12,6 +12,7 @@
 #include "image.h"
 
 #include <cpuid.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -115,6 +116,19 @@ static bool is_snapshot_file(const char *name)
 struct image_files {
 	char snapshot[PATH_MAX], disk[PATH_MAX], key[PATH_MAX];
 };
+
+void for_each_image(void (*function)(const char *name))
+{
+	char path[PATH_MAX];
+	snprintf(path, sizeof(path), "%s/names", fvm_home());
+	DIR *directory = opendir(path);
+	const struct dirent *entry;
+	while (directory && (entry = readdir(directory)))
+		if (entry->d_name[0] != '.')
+			function(entry->d_name);
+	if (directory)
+		closedir(directory);
+}
 
 static struct image_files *find_files(const char *directory, const char *name)
 {

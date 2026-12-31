@@ -23,6 +23,7 @@ for program in fvm-web ultravm; do # not there if Go is not
     fi
 done
 cp "$build/id" "$destination/lib/VERSION"
+cp -R src/completion "$destination/lib/"
 cp release/install.sh "$destination/"
 
 # The GPL requires the complete source. The unmodified Linux archive is not included, but

@@ -13,6 +13,7 @@ Installs fvm. Only needs root for directories that you may not write to.
   --bindir=DIR    for the commands fvm, fvm-web and ultravm, which are links
                   (default: PREFIX/bin)
   --libdir=DIR    for everything else, in a subdirectory fvm (default: PREFIX/lib)
+                  Tab completion for bash, zsh and fish goes to PREFIX/share
   --uninstall     remove what an installation with the same directories has put there.
                   Images and settings stay
   --check         only say what is missing on this system for the fvm in these directories
@@ -84,22 +85,30 @@ check_directories() {
         if [ "$bin/$program" = "$target" ]; then
             die "--bindir and --libdir must be different"
         fi
+    done
+    local link
+    for link in "${!links[@]}"; do
         # -L finds links that lead nowhere
-        if [ -e "$bin/$program" ] || [ -L "$bin/$program" ] && ! is_our_link "$bin/$program"; then
-            die "$bin/$program exists, but does not belong to the fvm in $target"
+        if [ -e "$link" ] || [ -L "$link" ] && ! is_our_link "$link"; then
+            die "$link exists, but does not belong to the fvm in $target"
         fi
     done
 }
 
 is_our_link() {
-    [ -L "$1" ] && [ "$(realpath -m -- "$1")" = "$(realpath -m -- "$target/$(basename "$1")")" ]
+    [ -L "$1" ] && [ "$(realpath -m -- "$1")" = "$(realpath -m -- "$target/${links[$1]}")" ]
 }
 
+# And the directories in $share that are empty then: a home directory usually did not have them.
 remove_links() {
-    local program
-    for program in "${commands[@]}"; do
-        if is_our_link "$bin/$program"; then
-            rm "$bin/$program"
+    local link
+    for link in "${!links[@]}"; do
+        if is_our_link "$link"; then
+            rm "$link"
+        fi
+        if [[ $link == "$share"/* ]] && [ -d "$share" ]; then
+            (cd "$share" && rmdir -p --ignore-fail-on-non-empty -- \
+                "$(dirname "${link#"$share/"}")" 2>/dev/null) || true
         fi
     done
 }
@@ -118,7 +127,7 @@ EOF
 
 # Copy first and then rename, so that an interrupted copy does not break an installed version.
 install_files() {
-    local program
+    local link
     (cd "$source" && sha256sum -c --quiet SHA256SUMS)
     mkdir -p "$bin" "$(dirname "$target")"
     rm -rf "$target.new" "$target.old"
@@ -131,12 +140,24 @@ install_files() {
     rm -rf "$target.old"
     write_apparmor_profile
     remove_links
-    for program in "${commands[@]}"; do
-        if [ -e "$target/$program" ]; then
+    for link in "${!links[@]}"; do
+        if [ -e "$target/${links[$link]}" ]; then
+            mkdir -p "$(dirname "$link")"
             # Relative, so that the whole prefix can be moved
-            ln -sr "$target/$program" "$bin/$program"
+            ln -sr "$target/${links[$link]}" "$link"
         fi
     done
+}
+
+# bash and fish look in ~/.local by themselves, but zsh only below /usr.
+check_zsh() {
+    local file=$prefix/share/zsh/site-functions/_fvm
+    case $prefix in
+        /usr | /usr/local) return ;;
+    esac
+    if have zsh && ! grep -qs 'share/zsh/site-functions' "${ZDOTDIR:-$HOME}/.zshrc"; then
+        note "for tab completion in zsh, add this at the end of ~/.zshrc: source '$file'"
+    fi
 }
 
 check_system() {
@@ -160,6 +181,7 @@ check_system() {
     for tool in python3 zstd mke2fs e2fsck e2image; do
         have "$tool" || note "$tool is not installed. 'fvm image' needs it"
     done
+    check_zsh
     case ":$PATH:" in
         *":$bindir:"*) ;;
         *) note "$bindir is not in your PATH" ;;
@@ -178,7 +200,18 @@ source=$(dirname "$(realpath "$0")")
 commands=(fvm fvm-web ultravm)
 stage=${DESTDIR:+$(realpath -ms -- "$DESTDIR")}
 bin=$stage$bindir
+share=$stage$prefix/share
 target=$stage$libdir/fvm
+declare -A links=( # where they are, and what in $target they lead to
+    ["$share/bash-completion/completions/fvm"]=completion/fvm.bash
+    ["$share/bash-completion/completions/ultravm"]=completion/fvm.bash
+    ["$share/zsh/site-functions/_fvm"]=completion/fvm.zsh
+    ["$share/fish/vendor_completions.d/fvm.fish"]=completion/fvm.fish
+    ["$share/fish/vendor_completions.d/ultravm.fish"]=completion/fvm.fish
+)
+for program in "${commands[@]}"; do
+    links["$bin/$program"]=$program
+done
 if [ "$action" = check ]; then
     check_system
     exit
