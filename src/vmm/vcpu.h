@@ -16,6 +16,7 @@ void vcpu_create_all(uint64_t entry);
 void *vcpu_thread(void *id);
 __attribute__((noreturn)) void vcpu_run(int id);
 
-// Stop all vCPUs but this one, for good.
+// Stop all vCPUs but this one, until they are allowed to continue.
 void vcpu_prepare_stopping(void);
 void vcpu_stop_others(int id);
+void vcpu_continue_others(void);

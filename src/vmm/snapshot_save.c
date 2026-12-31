@@ -2,12 +2,15 @@
 // Saves a running VM to a snapshot, when the guest asks for it (-s).
 #define _GNU_SOURCE
 #include "cmos.h"
+#include "fork_control.h"
+#include "layers.h"
 #include "snapshot.h"
 #include "trace.h"
 #include "tsc.h"
 #include "util.h"
 #include "vcpu.h"
 #include "virtio_console.h"
+#include "virtio_vsock.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -59,8 +62,19 @@ void snapshot_prepare_saving(void)
 	vcpu_prepare_stopping();
 }
 
+// All at once. That works if they are known to be readable, as those of a clone are.
+static bool save_all_msrs(int fd, struct msr_list *saved)
+{
+	saved->header.nmsrs = known_msrs.header.nmsrs;
+	for (uint32_t i = 0; i < known_msrs.header.nmsrs; i++)
+		saved->entries[i] = (struct kvm_msr_entry){.index = known_msrs.indices[i]};
+	return ioctl(fd, KVM_GET_MSRS, saved) == (int)known_msrs.header.nmsrs;
+}
+
 static void save_msrs(int fd, struct msr_list *saved)
 {
+	if (fork_control.listen_fd >= 0 && save_all_msrs(fd, saved))
+		return;
 	uint32_t count = 0;
 	for (uint32_t i = 0; i < known_msrs.header.nmsrs; i++) {
 		static struct {
@@ -118,7 +132,7 @@ static void save_devices(struct snapshot_header *header)
 	header->channel_may_accept = byte_channel.may_accept;
 	for (int i = 0; i < devices.count; i++) {
 		struct stat status;
-		if (devices.list[i].type != VIRTIO_ID_BLOCK)
+		if (devices.list[i].type != VIRTIO_ID_BLOCK || devices.list[i].disk.private_copy)
 			continue;
 		CHECK(fstat(devices.list[i].fd, &status));
 		header->disks[i].size = status.st_size;
@@ -127,7 +141,7 @@ static void save_devices(struct snapshot_header *header)
 	}
 }
 
-static bool is_zero_page(const uint8_t *page)
+bool snapshot_page_is_zero(const uint8_t *page)
 {
 	const uint64_t *words = (const uint64_t *)page;
 	for (unsigned i = 0; i < PAGE_SIZE / sizeof(*words); i += 8)
@@ -143,12 +157,12 @@ static uint64_t save_ram_range(uint64_t start, uint64_t end)
 	uint64_t saved = 0;
 	const uint8_t *ram = guest_memory.base;
 	while (start < end) {
-		if (is_zero_page(ram + start)) {
+		if (snapshot_page_is_zero(ram + start)) {
 			start += PAGE_SIZE;
 			continue;
 		}
 		uint64_t used_end = start + PAGE_SIZE;
-		while (used_end < end && !is_zero_page(ram + used_end))
+		while (used_end < end && !snapshot_page_is_zero(ram + used_end))
 			used_end += PAGE_SIZE;
 		snapshot_write(ram + start, used_end - start, SNAPSHOT_RAM_OFFSET + start);
 		saved += used_end - start;
@@ -157,15 +171,18 @@ static uint64_t save_ram_range(uint64_t start, uint64_t end)
 	return saved;
 }
 
+static uint64_t save_chunk(uint64_t chunk)
+{
+	uint64_t start = chunk * HUGE_PAGE_SIZE;
+	uint64_t end = start + HUGE_PAGE_SIZE;
+	return save_ram_range(start, end > guest_memory.size ? guest_memory.size : end);
+}
+
 static uint64_t save_ram(struct snapshot_header *header)
 {
 	uint64_t saved = 0;
 	for (uint64_t chunk = 0; chunk < ram_chunk_count(); chunk++) {
-		uint64_t start = chunk * HUGE_PAGE_SIZE;
-		uint64_t end = start + HUGE_PAGE_SIZE;
-		if (end > guest_memory.size)
-			end = guest_memory.size;
-		uint64_t saved_of_chunk = save_ram_range(start, end);
+		uint64_t saved_of_chunk = save_chunk(chunk);
 		if (saved_of_chunk)
 			header->chunk_present[chunk / 8] |= 1 << chunk % 8;
 		saved += saved_of_chunk;
@@ -175,7 +192,7 @@ static uint64_t save_ram(struct snapshot_header *header)
 	return saved;
 }
 
-// Nothing may change the state of the VM any more. The locks are never released.
+// Nothing may change the state of the VM any more, until it is thawed.
 static void freeze_vm(int requesting_vcpu)
 {
 	struct vcpu *vcpu = &vm.vcpus[requesting_vcpu];
@@ -189,23 +206,85 @@ static void freeze_vm(int requesting_vcpu)
 	pthread_mutex_lock(&uart.lock);
 }
 
-void snapshot_save(int requesting_vcpu)
+static void thaw_vm(int requesting_vcpu)
+{
+	pthread_mutex_unlock(&uart.lock);
+	for (int i = 0; i < devices.count; i++)
+		pthread_mutex_unlock(&devices.list[i].lock);
+	vm.vcpus[requesting_vcpu].run->immediate_exit = 0;
+	vcpu_continue_others();
+}
+
+static void save_open_ports(struct snapshot_header *header)
+{
+	header->open_port_count = 0;
+	for (int i = 0; i < VSOCK_MAX_CONNECTIONS; i++)
+		if (vsock.connections[i].fd >= 0)
+			header->open_ports[header->open_port_count++] =
+			    vsock.connections[i].host_port;
+	header->next_host_port = vsock.next_host_port;
+}
+
+void snapshot_write_header(void)
 {
 	struct snapshot_header *header = snapshot.header;
-	uint64_t start_time = monotonic_ns();
-	freeze_vm(requesting_vcpu);
-	for (int id = 0; id < vm.vcpu_count; id++)
-		save_vcpu(id);
-	save_clocks(header);
-	save_devices(header);
-	header->vcpu_count = vm.vcpu_count;
-	header->start.ram_size = guest_memory.size;
-	uint64_t used = save_ram(header);
 	snapshot_write(snapshot.vcpus, vm.vcpu_count * sizeof(*snapshot.vcpus), sizeof(*header));
 	// The magic number goes last, so that a partial file is not taken for a snapshot
 	const size_t magic_size = sizeof(header->start.magic);
 	snapshot_write((uint8_t *)header + magic_size, sizeof(*header) - magic_size, magic_size);
 	snapshot_mark_valid();
+}
+
+// The registers that the original had are those that we know as well.
+void snapshot_prepare_saving_clone(void)
+{
+	const struct msr_list *saved = &snapshot.vcpus[0].msrs;
+	known_msrs.header.nmsrs = saved->header.nmsrs;
+	for (uint32_t i = 0; i < saved->header.nmsrs; i++)
+		known_msrs.indices[i] = saved->entries[i].index;
+	vcpu_prepare_stopping();
+}
+
+static void save_state(void)
+{
+	for (int id = 0; id < vm.vcpu_count; id++)
+		save_vcpu(id);
+	save_clocks(snapshot.header);
+	save_devices(snapshot.header);
+}
+
+void snapshot_save_and_continue(int requesting_vcpu)
+{
+	uint64_t start_time = monotonic_ns();
+	freeze_vm(requesting_vcpu);
+	uint64_t frozen_time = monotonic_ns();
+	if (fork_control_begin_rest()) {
+		save_state();
+		save_open_ports(snapshot.header);
+		uint64_t state_time = monotonic_ns();
+		layers_save_rest();
+		fork_control_end_rest((struct pause_times){
+		    .freeze_us = (frozen_time - start_time) / 1000,
+		    .state_us = (state_time - frozen_time) / 1000,
+		    .copy_us = (monotonic_ns() - state_time) / 1000,
+		});
+	}
+	snapshot_renew_resume_information();
+	snapshot.requested = false;
+	snapshot.is_saving = false;
+	thaw_vm(requesting_vcpu);
+}
+
+void snapshot_save(int requesting_vcpu)
+{
+	struct snapshot_header *header = snapshot.header;
+	uint64_t start_time = monotonic_ns();
+	freeze_vm(requesting_vcpu);
+	save_state();
+	header->vcpu_count = vm.vcpu_count;
+	header->start.ram_size = guest_memory.size;
+	uint64_t used = save_ram(header);
+	snapshot_write_header();
 	fprintf(stderr, "fastvm: snapshot saved, %lu MiB of %lu MiB RAM in use, %.0f ms\n",
 		used >> 20, guest_memory.size >> 20, (monotonic_ns() - start_time) / 1e6);
 	vm_exit(0);

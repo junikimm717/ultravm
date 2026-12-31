@@ -19,6 +19,7 @@ struct options {
 	char *network;
 	const char *channel;
 	const char *direct;
+	const char *fork_socket;
 	int held_fds[MAX_HELD_FDS];
 	int held_count;
 	const char *snapshot_to_save;

@@ -41,7 +41,8 @@ struct block_disk {
 	uint64_t sectors;
 	// If set, this copy-on-write mapping is used instead of the file. Writes are lost on exit.
 	uint8_t *private_copy;
-	uint8_t *modified; // for a private copy: one bit for each page that was written to
+	uint8_t *modified;   // for a private copy: one bit for each page that was written to
+	uint8_t *new_blocks; // the same with a byte for each block, since they were last collected
 };
 
 struct network_card {

@@ -40,6 +40,8 @@ struct vsock {
 	struct vsock_connection connections[VSOCK_MAX_CONNECTIONS];
 	struct vsock_reset resets[VSOCK_MAX_RESETS]; // to be sent; more than fit are dropped
 	int reset_count;
+	uint32_t forgotten[VSOCK_MAX_CONNECTIONS]; // host ports whose end the guest will be told
+	int forgotten_count;
 	uint32_t next_host_port; // never used twice, so late packets cannot reach the wrong client
 	int next_turn;           // which connection may send first
 };
@@ -49,11 +51,17 @@ extern struct vsock vsock;
 void virtio_vsock_add(const char *specification);
 void virtio_vsock_connect(struct virtio_device *device, const char *specification);
 
+// After a restore: tell the guest that these connections of the original have ended.
+void virtio_vsock_forget_clients(const uint32_t *host_ports, uint32_t count, uint32_t next_port);
+
 uint32_t virtio_vsock_read_config(uint32_t offset);
 void virtio_vsock_reset(void);
 
 // Starts a connection to the guest for this client. Returns false if there is no place.
 bool virtio_vsock_add_client(int fd);
+
+// Null if there is none any more.
+struct vsock_connection *virtio_vsock_find(uint32_t host_port);
 
 // Moves packets in both directions, as far as possible.
 void virtio_vsock_process(struct virtio_device *device);

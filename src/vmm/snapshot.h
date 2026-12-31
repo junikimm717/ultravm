@@ -69,6 +69,11 @@ struct snapshot_header {
 	struct uart_registers uart;
 	uint8_t cmos_index;
 	bool channel_port_ready, channel_may_accept;
+	bool has_layers; // it only contains changes, see layers.h
+	uint64_t disk_block_count;
+	uint64_t loose_offset, loose_page_count; // single pages: their contents, then their numbers
+	// Direct connections that were open. They do not exist in the copies
+	uint32_t open_ports[64], open_port_count, next_host_port;
 	struct cpuid_list host_cpuid;
 	uint8_t chunk_present[MAX_CHUNKS / 8]; // one bit each; the others are all zero
 	// The working set, filled in by a training run (-W). Last because it is big and usually
@@ -110,6 +115,12 @@ void snapshot_prepare_saving(void);
 // Save the VM and exit. Runs on the vCPU that asked for it. The guest has parked the others.
 __attribute__((noreturn)) void snapshot_save(int requesting_vcpu);
 
+// The same for a VM that was itself started from a snapshot (-F). It goes on afterwards.
+void snapshot_save_and_continue(int requesting_vcpu);
+void snapshot_prepare_saving_clone(void);
+bool snapshot_page_is_zero(const uint8_t *page);
+void snapshot_write_header(void);
+
 // ---- restoring (snapshot_restore.c)
 
 struct restored_connections {
@@ -127,3 +138,4 @@ void snapshot_restore_vcpus(void);
 // What the guest reads after it was resumed, to become different from the other clones: first a
 // random seed, then the time. Every word is handed out only once.
 uint32_t snapshot_next_resume_word(void);
+void snapshot_renew_resume_information(void);

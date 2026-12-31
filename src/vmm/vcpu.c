@@ -4,6 +4,7 @@
 #include "vcpu.h"
 #include "cpuid.h"
 #include "exits.h"
+#include "fork_control.h"
 #include "guest_memory.h"
 #include "profiler.h"
 #include "snapshot.h"
@@ -18,6 +19,7 @@
 #include <stdbool.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 
 #define PAGE_PRESENT_WRITABLE 0x3
@@ -27,12 +29,20 @@
 #define EFER_LMA_LME 0x500
 #define MAX_FAILED_ENTRIES 2000 // of a vCPU, one after another
 #define FAILED_ENTRY_PAUSE_US 1000
+#define STOP_SIGNAL_INTERVAL_NS 200000 // send it again, in case it did not arrive
 
 static struct {
 	int first_host_cpu;
 	atomic_bool stopping;
-	atomic_int stopped_count;
-} vcpu_control = {.first_host_cpu = -1};
+	int stopped_count;
+	pthread_mutex_t lock;
+	pthread_cond_t has_stopped, may_continue;
+} vcpu_control = {
+    .first_host_cpu = -1,
+    .lock = PTHREAD_MUTEX_INITIALIZER,
+    .has_stopped = PTHREAD_COND_INITIALIZER,
+    .may_continue = PTHREAD_COND_INITIALIZER,
+};
 
 static _Thread_local struct kvm_run *current_run;
 static _Thread_local int failed_entries;
@@ -142,15 +152,48 @@ void vcpu_prepare_stopping(void)
 	sigaction(SIGUSR2, &action, NULL);
 }
 
+static void wait_until_one_stops(void)
+{
+	struct timespec end;
+	clock_gettime(CLOCK_REALTIME, &end);
+	end.tv_nsec += STOP_SIGNAL_INTERVAL_NS;
+	if (end.tv_nsec >= 1000000000) {
+		end.tv_nsec -= 1000000000;
+		end.tv_sec++;
+	}
+	pthread_cond_timedwait(&vcpu_control.has_stopped, &vcpu_control.lock, &end);
+}
+
 void vcpu_stop_others(int id)
 {
+	pthread_mutex_lock(&vcpu_control.lock);
 	vcpu_control.stopping = true;
 	while (vcpu_control.stopped_count < vm.vcpu_count - 1) {
 		for (int other = 0; other < vm.vcpu_count; other++)
 			if (other != id)
 				pthread_kill(vm.vcpus[other].thread, SIGUSR2);
-		usleep(200);
+		wait_until_one_stops();
 	}
+	pthread_mutex_unlock(&vcpu_control.lock);
+}
+
+void vcpu_continue_others(void)
+{
+	pthread_mutex_lock(&vcpu_control.lock);
+	vcpu_control.stopping = false;
+	pthread_cond_broadcast(&vcpu_control.may_continue);
+	pthread_mutex_unlock(&vcpu_control.lock);
+}
+
+static void stay_stopped(void)
+{
+	pthread_mutex_lock(&vcpu_control.lock);
+	vcpu_control.stopped_count++;
+	pthread_cond_signal(&vcpu_control.has_stopped);
+	while (vcpu_control.stopping)
+		pthread_cond_wait(&vcpu_control.may_continue, &vcpu_control.lock);
+	vcpu_control.stopped_count--;
+	pthread_mutex_unlock(&vcpu_control.lock);
 }
 
 static void handle_interrupted_run(int id)
@@ -159,11 +202,9 @@ static void handle_interrupted_run(int id)
 		return;
 	if (errno != EINTR)
 		die_errno("KVM cannot run vCPU %d", id);
-	if (vcpu_control.stopping) {
-		vcpu_control.stopped_count++;
-		for (;;)
-			pause();
-	}
+	current_run->immediate_exit = 0; // before looking, so that no later signal is lost
+	if (vcpu_control.stopping)
+		stay_stopped();
 	if (id == 0 && profiler.interval_us)
 		profiler_take_sample();
 }
@@ -190,8 +231,12 @@ static void handle_exit(int id, struct kvm_run *run)
 	case KVM_EXIT_IO:
 		handle_port_access(run);
 		// Several vCPUs may get here at once
-		if (snapshot.requested && !atomic_exchange(&snapshot.is_saving, true))
-			snapshot_save(id);
+		if (snapshot.requested && !atomic_exchange(&snapshot.is_saving, true)) {
+			if (fork_control.listen_fd >= 0)
+				snapshot_save_and_continue(id);
+			else
+				snapshot_save(id);
+		}
 		break;
 	case KVM_EXIT_MMIO:
 		handle_mmio_access(run);

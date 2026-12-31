@@ -5,7 +5,7 @@
 
 #include <stdint.h>
 
-#define SNAPSHOT_MAGIC "fastvm snap 5\n"
+#define SNAPSHOT_MAGIC "fastvm snap 6\n"
 
 struct snapshot_start {
 	char magic[16]; // SNAPSHOT_MAGIC, once the file is complete

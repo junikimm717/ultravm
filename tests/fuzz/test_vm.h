@@ -3,6 +3,7 @@
 // or device for direct connections. Only devices.c includes this, so it contains the functions,
 // too.
 #pragma once
+#include "changes.h"
 #include "egress_filter.h"
 #include "guest_memory.h"
 #include "uart.h"
@@ -110,6 +111,7 @@ static void set_up_disk(struct virtio_device *device, uint8_t mode)
 {
 	static uint8_t *private_copy;
 	static uint8_t modified[DISK_SIZE / PAGE_SIZE / 8 + 1];
+	static uint8_t new_blocks[DISK_SIZE / DISK_BLOCK_SIZE + 1];
 	device->type = VIRTIO_ID_BLOCK;
 	device->fd = setup.disk_fd;
 	device->disk.sectors = DISK_SIZE / 512;
@@ -125,6 +127,7 @@ static void set_up_disk(struct virtio_device *device, uint8_t mode)
 	memset(modified, 0, sizeof(modified));
 	device->disk.private_copy = private_copy;
 	device->disk.modified = modified;
+	device->disk.new_blocks = new_blocks;
 	disk_write_budget.bytes_left = mode & MODE_STREAM ? 5 * PAGE_SIZE : 1 << 30;
 }
 
@@ -237,6 +240,9 @@ static void test_vm_set_up(uint8_t mode)
 		guest_memory.base = calloc(1, RAM_SIZE);
 	guest_memory.size = RAM_SIZE;
 	guest_memory.low_size = LOW_RAM_SIZE;
+	if (!changes.is_recording)
+		changes_prepare(0);
+	changes.is_recording = true; // so that devices note what they write
 	uart.registers.ier = uart.registers.lcr = uart.registers.mcr = 0;
 	uart.input_read = uart.input_written = 0;
 	memset(&devices, 0, sizeof(devices));

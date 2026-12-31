@@ -14,10 +14,11 @@
 
 struct guest_memory guest_memory;
 
-static void add_region(int slot, uint64_t address, uint64_t offset, uint64_t size)
+static void set_region(int slot, uint64_t address, uint64_t offset, uint64_t size, uint32_t flags)
 {
 	struct kvm_userspace_memory_region region = {
 	    .slot = slot,
+	    .flags = flags,
 	    .guest_phys_addr = address,
 	    .memory_size = size,
 	    .userspace_addr = (uint64_t)guest_memory.base + offset,
@@ -37,12 +38,40 @@ void guest_memory_allocate(uint64_t size)
 	guest_memory.low_size = size <= 1ul << 30 ? size : 128ul << 20;
 }
 
-void guest_memory_register(void)
+static void set_regions(uint32_t flags)
 {
 	uint64_t low_size = guest_memory.low_size;
-	add_region(0, 0, 0, low_size);
+	set_region(0, 0, 0, low_size, flags);
 	if (guest_memory.size > low_size)
-		add_region(1, UPPER_RAM_START, low_size, guest_memory.size - low_size);
+		set_region(1, UPPER_RAM_START, low_size, guest_memory.size - low_size, flags);
+}
+
+void guest_memory_start_log(void)
+{
+	set_regions(KVM_MEM_LOG_DIRTY_PAGES);
+}
+
+void guest_memory_stop_log(void)
+{
+	set_regions(0);
+}
+
+static void take_log(int slot, uint64_t *pages)
+{
+	struct kvm_dirty_log log = {.slot = slot, .dirty_bitmap = pages};
+	CHECK(ioctl(vm.fd, KVM_GET_DIRTY_LOG, &log));
+}
+
+void guest_memory_take_log(uint64_t *pages)
+{
+	take_log(0, pages);
+	if (guest_memory.size > guest_memory.low_size)
+		take_log(1, pages + guest_memory.low_size / PAGE_SIZE / 64);
+}
+
+void guest_memory_register(void)
+{
+	set_regions(0);
 	trace_mark("memory registered", 0);
 }
 

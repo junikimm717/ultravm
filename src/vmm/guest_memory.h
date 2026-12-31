@@ -43,6 +43,12 @@ uint64_t guest_address(uint64_t offset);
 // or zeros. The range comes from the guest.
 void guest_memory_return(uint64_t address, uint64_t length);
 
+// Have KVM record which pages the guest writes to. Taking the log starts a new one. It has one bit
+// for each page of RAM.
+void guest_memory_start_log(void);
+void guest_memory_stop_log(void);
+void guest_memory_take_log(uint64_t *pages);
+
 // Map guest RAM in the VM's page tables in bulk, instead of one exit per page. Only one thread at a
 // time can do this with the same vCPU. Only an optimisation: returns false if it is not possible.
 bool guest_memory_map(int vcpu, uint64_t address, uint64_t length);

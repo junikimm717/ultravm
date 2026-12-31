@@ -5,8 +5,10 @@
 // There is no firmware, no PCI and no ACPI. For x86-64 hosts and guests only.
 #include "cmos.h"
 #include "disk_growth.h"
+#include "fork_control.h"
 #include "guest_memory.h"
 #include "kernel_loader.h"
+#include "layers.h"
 #include "network_backend.h"
 #include "options.h"
 #include "profiler.h"
@@ -15,6 +17,7 @@
 #include "terminal.h"
 #include "threads.h"
 #include "trace.h"
+#include "util.h"
 #include "vcpu.h"
 #include "virtio_blk.h"
 #include "virtio_console.h"
@@ -90,7 +93,13 @@ static void prepare_clone(const struct options *options)
 	snapshot_open(options->snapshot_to_restore, training.duration_ms);
 	working_set_request(); // as early as possible: it continues in the background
 	guest_memory_allocate(snapshot.header->start.ram_size);
+	layers_open(options->snapshot_to_restore);
 	snapshot_map_ram();
+	layers_avoid_huge_pages();
+	if (options->fork_socket) {
+		fork_control_prepare(options->fork_socket + strlen("listenfd:"));
+		snapshot_prepare_saving_clone();
+	}
 	if (training.duration_ms) {
 		training_prepare();
 	} else {
@@ -98,6 +107,9 @@ static void prepare_clone(const struct options *options)
 		snapshot.fd = -1;
 	}
 	restore_devices(options);
+	layers_close();
+	if (options->fork_socket)
+		layers_prepare_saving();
 }
 
 static void start_threads(void)
@@ -116,6 +128,8 @@ static void start_threads(void)
 			threads_add(virtio_vsock_thread, device, NULL);
 	}
 	threads_add(terminal_input_thread, NULL, NULL);
+	if (fork_control.listen_fd >= 0)
+		threads_add(fork_control_thread, NULL, NULL);
 	if (training.duration_ms)
 		threads_add(training_thread, NULL, NULL);
 	threads_start_all();
@@ -165,6 +179,7 @@ int main(int argc, char **argv)
 	close(vm.kvm_fd);
 	trace_open_statistics();
 	threads_load_memory();
+	close(layers.loose_fd);
 	trace_mark("memory loaded", 0);
 	sandbox_filter_syscalls(options.sandbox);
 	threads_release();

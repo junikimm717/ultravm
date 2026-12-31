@@ -162,7 +162,7 @@ $(TESTS)/filter $(TESTS)/egress: $(TESTS)/%: tests/fuzz/%.c $(VMM_MODULES) $(VMM
 	$(CC) $(CFLAGS) -O3 -I$(VMM) -pthread $< $(VMM_MODULES) -o $@
 
 $(addprefix $(TESTS)/,devices channel vsock): $(TESTS)/%: tests/fuzz/%.c $(VMM_MODULES) \
-		$(VMM_HEADERS) Makefile | $(TESTS)
+		$(VMM_HEADERS) tests/fuzz/test_vm.h Makefile | $(TESTS)
 	clang -g -O1 -fsanitize=$(SANITIZERS) -fno-sanitize-recover=undefined \
 		-fno-sanitize=alignment -Wno-gnu-variable-sized-type-not-at-end \
 		-I$(VMM) -pthread $< $(VMM_MODULES) -o $@

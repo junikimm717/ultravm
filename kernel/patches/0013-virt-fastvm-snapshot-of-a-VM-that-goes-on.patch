@@ -1,0 +1,226 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fvm developers <fvm@localhost>
+Date: Wed, 30 Dec 2026 21:00:00 -0500
+Subject: [PATCH] virt: fastvm: snapshot of a VM that goes on
+
+Before a snapshot, the driver packs the memory in use and clears the rest. That
+is worth it for an image, from which many VMs are started. But a VM that is
+copied in the middle of its work, and goes on afterwards, should stand still as
+briefly as possible.
+
+Add /sys/kernel/fastvm/fork. It first tells the hypervisor which memory is free,
+so that nobody copies that. Then this VM goes on, while the hypervisor saves the
+rest. It only stops for what has changed in the meantime.
+---
+ drivers/virt/fastvm_snapshot.c
+ 1 file changed
+
+diff --git a/drivers/virt/fastvm_snapshot.c b/drivers/virt/fastvm_snapshot.c
+--- a/drivers/virt/fastvm_snapshot.c
++++ b/drivers/virt/fastvm_snapshot.c
+@@ -7,6 +7,7 @@
+  * has been reseeded with a secret unique to that VM, and the clock is right.
+  */
+ #include <linux/capability.h>
++#include <linux/delay.h>
+ #include <linux/gfp.h>
+ #include <linux/io.h>
+ #include <linux/kobject.h>
+@@ -23,14 +24,30 @@
+ #define FASTVM_PORT_CTL		0x5e8	/* read: magic, write 1: take snapshot */
+ #define FASTVM_PORT_DATA	0x5ec	/* read: struct resume_info, by dword */
+ #define FASTVM_MAGIC		0x4d565346	/* "FSVM" */
++#define FASTVM_PORT_FORK	0x5f4	/* read: state, write: page of a free_list */
++
++/* States of the hypervisor */
++#define FORK_WANTED		1
++#define FORK_WORKING		2
++#define FORK_READY		3
++#define FORK_TIMEOUT		(60 * HZ)
+ 
+ struct resume_info {
+ 	u32 seed[8];
+ 	u32 sec_lo, sec_hi, nsec;
+ };
+ 
++/* The blocks of free memory, each as page number | order << 28 */
++#define FREE_LIST_ORDER		6
++struct free_list {
++	u32 count;
++	u32 blocks[(PAGE_SIZE << FREE_LIST_ORDER) / 4 - 1];
++};
++
+ static DEFINE_MUTEX(snapshot_lock);
++static struct free_list *free_list;	/* only for a fork */
+ static unsigned int generation;
++static bool packs;
+ 
+ /*
+  * VMs that are started from the snapshot share its memory, in huge pages where
+@@ -171,6 +188,37 @@
+ 	schedule_on_each_cpu(drain_this_cpu); /* it got many at once for this */
+ }
+ 
++static void list_free_blocks(struct zone *zone, int order)
++{
++	struct page *page;
++	unsigned long flags;
++	int type;
++
++	spin_lock_irqsave(&zone->lock, flags);
++	for (type = 0; type < MIGRATE_TYPES; type++) {
++		list_for_each_entry(page, &zone->free_area[order].free_list[type], buddy_list) {
++			if (free_list->count == ARRAY_SIZE(free_list->blocks))
++				break;
++			free_list->blocks[free_list->count++] =
++				page_to_pfn(page) | (u32)order << 28;
++		}
++	}
++	spin_unlock_irqrestore(&zone->lock, flags);
++}
++
++/* The big blocks first, because the list may get full. */
++static void send_free_list(void)
++{
++	struct zone *zone;
++	int order;
++
++	free_list->count = 0;
++	for (order = NR_PAGE_ORDERS - 1; order >= 0; order--)
++		for_each_populated_zone(zone)
++			list_free_blocks(zone, order);
++	outl(virt_to_phys(free_list) >> PAGE_SHIFT, FASTVM_PORT_FORK);
++}
++
+ /*
+  * All CPUs are here with interrupts off, so none of them can hold a lock we
+  * need, or hand out random numbers from the state that the clones share.
+@@ -180,7 +228,10 @@
+ 	struct resume_info *info = data;
+ 	int i;
+ 
+-	clear_free_memory();
++	if (packs)
++		clear_free_memory();
++	if (free_list)
++		send_free_list();
+ 	outl(1, FASTVM_PORT_CTL);
+ 	/* This may be a different VM now, much later. */
+ 	for (i = 0; i < sizeof(*info) / 4; i++)
+@@ -190,33 +241,92 @@
+ 	return 0;
+ }
+ 
+-static ssize_t snapshot_store(struct kobject *kobj, struct kobj_attribute *attr,
+-			      const char *buf, size_t count)
++static int stop_and_save(void)
+ {
+ 	struct resume_info info;
+ 	struct timespec64 ts;
++	int ret = stop_machine(fastvm_snapshot_stopped, &info, NULL);
++
++	if (ret)
++		return ret;
++	generation++;
++	ts.tv_sec = info.sec_lo | (u64)info.sec_hi << 32;
++	ts.tv_nsec = info.nsec;
++	ret = do_settimeofday64(&ts);
++	vmfork_notify();
++	return ret;
++}
++
++/*
++ * The hypervisor saves most of our memory while we are running, except for what
++ * is free, and tells us when it only needs a short stop for the rest.
++ */
++static int prepare_fork(void)
++{
++	unsigned long end = jiffies + FORK_TIMEOUT;
++
++	schedule_on_each_cpu(drain_this_cpu);
++	send_free_list();
++	while (inl(FASTVM_PORT_FORK) == FORK_WORKING) {
++		if (time_after(jiffies, end))
++			return -ETIMEDOUT;
++		usleep_range(50, 100);
++	}
++	if (inl(FASTVM_PORT_FORK) != FORK_READY)
++		return -EIO;
++	schedule_on_each_cpu(drain_this_cpu);
++	return 0;
++}
++
++static bool can_save(void)
++{
++	return inl(FASTVM_PORT_CTL) == FASTVM_MAGIC;
++}
++
++static ssize_t snapshot_store(struct kobject *kobj, struct kobj_attribute *attr,
++			      const char *buf, size_t count)
++{
+ 	int ret;
+ 
+ 	if (!capable(CAP_SYS_ADMIN))
+ 		return -EPERM;
+-	if (inl(FASTVM_PORT_CTL) != FASTVM_MAGIC)
++	if (!can_save())
+ 		return -ENODEV;
+-
+ 	mutex_lock(&snapshot_lock);
++	packs = true;
+ 	take_all_gaps();
+-	ret = stop_machine(fastvm_snapshot_stopped, &info, NULL);
+-	if (!ret) {
+-		generation++;
+-		ts.tv_sec = info.sec_lo | (u64)info.sec_hi << 32;
+-		ts.tv_nsec = info.nsec;
+-		ret = do_settimeofday64(&ts);
+-		vmfork_notify();
+-	}
++	ret = stop_and_save();
++	packs = false;
+ 	mutex_unlock(&snapshot_lock);
+ 	return ret ?: count;
+ }
+ static struct kobj_attribute snapshot_attr = __ATTR_WO(snapshot);
+ 
++/* The same, but this VM goes on, and wants to stand still as briefly as possible. */
++static ssize_t fork_store(struct kobject *kobj, struct kobj_attribute *attr,
++			  const char *buf, size_t count)
++{
++	int ret;
++
++	if (!capable(CAP_SYS_ADMIN))
++		return -EPERM;
++	mutex_lock(&snapshot_lock);
++	ret = -ENODEV;
++	if (!can_save() || inl(FASTVM_PORT_FORK) != FORK_WANTED)
++		goto unlock;
++	ret = -ENOMEM;
++	free_list = (void *)__get_free_pages(GFP_KERNEL, FREE_LIST_ORDER);
++	if (!free_list)
++		goto unlock;
++	ret = prepare_fork() ?: stop_and_save();
++	free_pages((unsigned long)free_list, FREE_LIST_ORDER);
++	free_list = NULL;
++unlock:
++	mutex_unlock(&snapshot_lock);
++	return ret ?: count;
++}
++static struct kobj_attribute fork_attr = __ATTR_WO(fork);
++
+ static ssize_t generation_show(struct kobject *kobj, struct kobj_attribute *attr,
+ 			       char *buf)
+ {
+@@ -225,7 +335,7 @@
+ static struct kobj_attribute generation_attr = __ATTR_RO(generation);
+ 
+ static struct attribute *fastvm_attrs[] = {
+-	&snapshot_attr.attr, &generation_attr.attr, NULL
++	&snapshot_attr.attr, &fork_attr.attr, &generation_attr.attr, NULL
+ };
+ static const struct attribute_group fastvm_group = {
+ 	.name = "fastvm", .attrs = fastvm_attrs
+-- 
+2.56.0
+

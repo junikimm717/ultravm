@@ -49,7 +49,7 @@ void virtio_vsock_reset(void)
 			close(vsock.connections[i].fd);
 		vsock.connections[i].fd = -1;
 	}
-	vsock.reset_count = 0;
+	vsock.reset_count = vsock.forgotten_count = 0;
 }
 
 bool virtio_vsock_add_client(int fd)
@@ -68,7 +68,7 @@ bool virtio_vsock_add_client(int fd)
 	return false;
 }
 
-static struct vsock_connection *find_connection(uint32_t host_port)
+struct vsock_connection *virtio_vsock_find(uint32_t host_port)
 {
 	for (int i = 0; i < VSOCK_MAX_CONNECTIONS; i++) {
 		struct vsock_connection *connection = &vsock.connections[i];
@@ -161,7 +161,7 @@ static void handle_packet(const struct virtio_vsock_hdr *header, const struct ch
 {
 	if (header->src_cid != GUEST_ADDRESS || header->dst_cid != HOST_ADDRESS)
 		return;
-	struct vsock_connection *connection = find_connection(header->dst_port);
+	struct vsock_connection *connection = virtio_vsock_find(header->dst_port);
 	if (!connection || header->src_port != VSOCK_AGENT_PORT ||
 	    header->type != VIRTIO_VSOCK_TYPE_STREAM) {
 		if (header->op != VIRTIO_VSOCK_OP_RST)
@@ -400,6 +400,8 @@ static bool is_over(const struct vsock_connection *connection)
 // Only as many as we can tell the guest about. The others have to wait for the next time.
 static void end_finished_connections(void)
 {
+	while (vsock.forgotten_count && vsock.reset_count < VSOCK_MAX_RESETS)
+		queue_reset(VSOCK_AGENT_PORT, vsock.forgotten[--vsock.forgotten_count]);
 	for (int i = 0; i < VSOCK_MAX_CONNECTIONS; i++) {
 		struct vsock_connection *connection = &vsock.connections[i];
 		if (vsock.reset_count == VSOCK_MAX_RESETS)
@@ -453,81 +455,6 @@ void virtio_vsock_note(struct vsock_connection *connection, short events)
 		connection->client_has_input = true;
 }
 
-static bool has_free_place(void)
-{
-	for (int i = 0; i < VSOCK_MAX_CONNECTIONS; i++) {
-		if (vsock.connections[i].fd < 0)
-			return true;
-	}
-	return false;
-}
-
-static void accept_client(const struct virtio_device *device)
-{
-	int fd = accept4(device->fd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
-	if (fd >= 0 && !virtio_vsock_add_client(fd))
-		close(fd);
-}
-
-// A connection may have been replaced while we were waiting, so remember which one it was.
-struct waiting_list {
-	struct pollfd events[VSOCK_MAX_CONNECTIONS + 2]; // plus the wake-up and new clients
-	uint32_t host_ports[VSOCK_MAX_CONNECTIONS + 2];
-	int count;
-};
-
-static void add_to_list(struct waiting_list *list, int fd, short events, uint32_t host_port)
-{
-	list->events[list->count] = (struct pollfd){.fd = fd, .events = events};
-	list->host_ports[list->count++] = host_port;
-}
-
-static void make_waiting_list(struct virtio_device *device, struct waiting_list *list)
-{
-	pthread_mutex_lock(&device->lock);
-	bool is_ready = device->status & VIRTIO_CONFIG_S_DRIVER_OK;
-	list->count = 0;
-	add_to_list(list, device->wake_fd, POLLIN, 0);
-	add_to_list(list, is_ready && has_free_place() ? device->fd : -1, POLLIN, 0);
-	for (int i = 0; i < VSOCK_MAX_CONNECTIONS; i++) {
-		const struct vsock_connection *connection = &vsock.connections[i];
-		short events;
-		if (virtio_vsock_wants(connection, &events))
-			add_to_list(list, connection->fd, events, connection->host_port);
-	}
-	pthread_mutex_unlock(&device->lock);
-}
-
-static void note_events(struct virtio_device *device, const struct waiting_list *list)
-{
-	if (list->events[0].revents) {
-		eventfd_t count;
-		eventfd_read(device->wake_fd, &count);
-	}
-	pthread_mutex_lock(&device->lock);
-	for (int i = 2; i < list->count; i++) {
-		struct vsock_connection *connection = find_connection(list->host_ports[i]);
-		if (connection && list->events[i].revents)
-			virtio_vsock_note(connection, list->events[i].revents);
-	}
-	if (list->events[1].revents)
-		accept_client(device);
-	pthread_mutex_unlock(&device->lock);
-}
-
-void *virtio_vsock_thread(void *argument)
-{
-	static struct waiting_list list;
-	struct virtio_device *device = argument;
-	for (;;) {
-		virtio_vsock_process(device);
-		make_waiting_list(device, &list);
-		if (poll(list.events, list.count, -1) > 0)
-			note_events(device, &list);
-	}
-	return NULL;
-}
-
 void virtio_vsock_connect(struct virtio_device *device, const char *specification)
 {
 	for (int i = 0; i < VSOCK_MAX_CONNECTIONS; i++)
@@ -540,6 +467,14 @@ void virtio_vsock_connect(struct virtio_device *device, const char *specificatio
 		device->fd = inherited_stream_socket('V', specification + 9);
 	else if (strcmp(specification, "none"))
 		die("unknown kind of socket '%s' for -V", specification);
+}
+
+void virtio_vsock_forget_clients(const uint32_t *host_ports, uint32_t count, uint32_t next_port)
+{
+	for (uint32_t i = 0; i < count && i < VSOCK_MAX_CONNECTIONS; i++)
+		vsock.forgotten[vsock.forgotten_count++] = host_ports[i];
+	if (next_port)
+		vsock.next_host_port = next_port;
 }
 
 void virtio_vsock_add(const char *specification)

@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #include "cmos.h"
 #include "cpuid.h"
+#include "layers.h"
 #include "network_backend.h"
 #include "snapshot.h"
 #include "trace.h"
@@ -66,6 +67,14 @@ static void create_seed(void)
 		die_errno("getrandom");
 }
 
+void snapshot_renew_resume_information(void)
+{
+	pthread_mutex_lock(&resume_information.lock);
+	create_seed();
+	resume_information.next = 0;
+	pthread_mutex_unlock(&resume_information.lock);
+}
+
 // `replacement` is PATH[,rw], or null for the original disk. Only with rw does the guest write to
 // the file.
 static void restore_disk(struct virtio_device *device, const struct saved_disk *saved,
@@ -85,6 +94,7 @@ static void restore_disk(struct virtio_device *device, const struct saved_disk *
 		    path);
 	if (!writes_to_file)
 		virtio_blk_use_private_copy(device);
+	layers_map_disk(device);
 }
 
 static void restore_channel(struct virtio_device *device, const char *specification)
@@ -117,6 +127,8 @@ void snapshot_restore_devices(const struct restored_connections *connections)
 			has_direct = true;
 			virtio_vsock_connect(device,
 					     connections->direct ? connections->direct : "none");
+			virtio_vsock_forget_clients(header->open_ports, header->open_port_count,
+						    header->next_host_port);
 		} else {
 			has_network = true;
 			network_reconnect(device, connections->network);
@@ -149,23 +161,24 @@ void snapshot_map_ram(void)
 	uint64_t count = ram_chunk_count();
 	for (uint64_t first = 0; first < count; first++) {
 		uint64_t end = first;
-		while (end < count && snapshot_has_chunk(end))
-			end++;
-		if (end == first)
+		int layer = layer_of_chunk(first);
+		if (!layer)
 			continue;
+		while (end < count && layer_of_chunk(end) == layer)
+			end++;
 		uint64_t offset = first * HUGE_PAGE_SIZE;
 		uint64_t end_offset = end * HUGE_PAGE_SIZE;
 		if (end_offset > guest_memory.size)
 			end_offset = guest_memory.size;
 		if (mmap(guest_memory.base + offset, end_offset - offset, PROT_READ | PROT_WRITE,
-			 MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE, snapshot.fd,
+			 MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE, layer_file(layer),
 			 SNAPSHOT_RAM_OFFSET + offset) == MAP_FAILED)
 			die_errno("cannot map the snapshot");
 		// If the file system can do it, VMs then share huge pages. But a training run has
 		// to see which small ones are used.
 		if (!training.duration_ms)
 			madvise(guest_memory.base + offset, end_offset - offset, MADV_HUGEPAGE);
-		first = end;
+		first = end - 1;
 	}
 	trace_mark("RAM mapped", 0);
 }

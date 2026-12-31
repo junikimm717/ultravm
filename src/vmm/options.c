@@ -175,6 +175,9 @@ static void parse_option(struct options *options, int option, char *value)
 	case 'V':
 		options->direct = value;
 		break;
+	case 'F':
+		options->fork_socket = value;
+		break;
 	case 'l':
 		hold_file(options, value);
 		break;
@@ -237,7 +240,7 @@ struct options parse_command_line(int argc, char **argv)
 	    .disk_write_budget_mib = 4096,
 	};
 	int option;
-	while ((option = getopt(argc, argv, "k:i:a:m:p:d:n:x:V:l:s:r:W:q:g:S:c:vP:")) != -1)
+	while ((option = getopt(argc, argv, "k:i:a:m:p:d:n:x:V:F:l:s:r:W:q:g:S:c:vP:")) != -1)
 		parse_option(&options, option, optarg);
 	if (optind < argc)
 		die("unexpected argument '%s'; fastvm -h shows the options", argv[optind]);

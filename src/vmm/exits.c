@@ -3,6 +3,7 @@
 #include "exits.h"
 #include "cmos.h"
 #include "disk_growth.h"
+#include "fork_control.h"
 #include "guest_memory.h"
 #include "sandbox_test.h"
 #include "snapshot.h"
@@ -29,6 +30,7 @@
 #define SNAPSHOT_MAGIC_VALUE 0x4d565346
 #define FREE_MEMORY_PORT 0x5f0     // read: 1. write: huge pages that the guest does not use
 #define FREE_MEMORY_COUNT_SHIFT 20 // their number is above the number of the first one
+#define FORK_PORT 0x5f4 // read: enum fork_state. write: the page of a list of free memory
 
 static bool is_uart_port(uint16_t port)
 {
@@ -38,6 +40,8 @@ static bool is_uart_port(uint16_t port)
 // A training run has the snapshot open for writing too, but runs from it.
 static bool can_save_snapshot(void)
 {
+	if (fork_control.listen_fd >= 0)
+		return fork_control.state == FORK_WANTED || fork_control.state == FORK_READY;
 	return snapshot.fd >= 0 && !training.duration_ms;
 }
 
@@ -83,6 +87,10 @@ static void write_port(uint16_t port, const uint8_t *data, uint8_t size)
 		if (size == sizeof(value))
 			return_free_memory(value);
 		break;
+	case FORK_PORT:
+		if (size == sizeof(value))
+			fork_control_take_free_list(value);
+		break;
 	}
 }
 
@@ -106,6 +114,9 @@ static void read_port(uint16_t port, uint8_t *data, uint8_t size)
 		memcpy(data, &value, sizeof(value));
 	} else if (port == FREE_MEMORY_PORT && size == sizeof(uint32_t)) {
 		memcpy(data, &(uint32_t){1}, sizeof(uint32_t));
+	} else if (port == FORK_PORT && size == sizeof(uint32_t)) {
+		uint32_t value = fork_control.state;
+		memcpy(data, &value, sizeof(value));
 	}
 }
 

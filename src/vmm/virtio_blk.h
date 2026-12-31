@@ -24,6 +24,9 @@ int virtio_blk_open_for_writing(const char *path);
 // Make the disk writable for the guest without changing the image.
 void virtio_blk_use_private_copy(struct virtio_device *device);
 
+// How many blocks of DISK_BLOCK_SIZE the disk has. The last one may be shorter.
+uint64_t virtio_blk_block_count(const struct virtio_device *device);
+
 uint32_t virtio_blk_read_config(const struct virtio_device *device, uint32_t offset);
 
 // Handle all waiting requests. The caller holds the lock of the device.

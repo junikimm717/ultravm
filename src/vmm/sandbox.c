@@ -2,6 +2,8 @@
 // Takes everything away from this process that it does not need to run the VM.
 #define _GNU_SOURCE
 #include "sandbox.h"
+#include "fork_control.h"
+#include "layers.h"
 #include "profiler.h"
 #include "sandbox_test.h"
 #include "seccomp.h"
@@ -32,7 +34,7 @@
 #endif
 
 // Standard streams, KVM, channel, profiler, snapshot and pagemap, then those of -l, devices
-#define MAX_KEPT_FDS (8 + MAX_HELD_FDS + 2 * MAX_DEVICES)
+#define MAX_KEPT_FDS (11 + MAX_HELD_FDS + 2 * MAX_DEVICES)
 
 struct fd_list {
 	int fds[MAX_KEPT_FDS];
@@ -65,6 +67,9 @@ static void close_other_fds(void)
 	keep_fd(&keep, byte_channel.listen_fd);
 	keep_fd(&keep, profiler.output ? fileno(profiler.output) : -1);
 	keep_fd(&keep, snapshot.fd);
+	keep_fd(&keep, fork_control.listen_fd);
+	keep_fd(&keep, fork_control.wake_fd);
+	keep_fd(&keep, layers.loose_fd);
 	keep_fd(&keep, training.pagemap_fd);
 	qsort(keep.fds, keep.count, sizeof(keep.fds[0]), compare_ints);
 	for (int i = 0; i < keep.count; i++) {

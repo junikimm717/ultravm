@@ -2,6 +2,7 @@
 // The disks of the VM. Requests are handled right away, on the thread of the vCPU that makes them.
 #define _GNU_SOURCE
 #include "virtio_blk.h"
+#include "changes.h"
 #include "guest_memory.h"
 #include "util.h"
 
@@ -83,6 +84,12 @@ void virtio_blk_use_private_copy(struct virtio_device *device)
 	if (disk->private_copy == MAP_FAILED)
 		die_errno("cannot map a disk");
 	disk->modified = allocate_zeroed(size / PAGE_SIZE / 8 + 1);
+	disk->new_blocks = allocate_zeroed(size / DISK_BLOCK_SIZE + 1);
+}
+
+uint64_t virtio_blk_block_count(const struct virtio_device *device)
+{
+	return (device->disk.sectors * SECTOR_SIZE + DISK_BLOCK_SIZE - 1) / DISK_BLOCK_SIZE;
 }
 
 uint32_t virtio_blk_read_config(const struct virtio_device *device, uint32_t offset)
@@ -137,6 +144,13 @@ static bool charge_budget(struct block_disk *disk, uint64_t offset, uint64_t len
 	return granted;
 }
 
+static void note_blocks(struct block_disk *disk, uint64_t offset, uint64_t length)
+{
+	uint64_t last_block = (offset + length - 1) / DISK_BLOCK_SIZE;
+	for (uint64_t block = offset / DISK_BLOCK_SIZE; block <= last_block; block++)
+		disk->new_blocks[block] = 1;
+}
+
 static void copy_private(struct block_disk *disk, const struct iovec *data, int count,
 			 uint64_t offset, bool is_write)
 {
@@ -168,6 +182,8 @@ static uint8_t transfer(struct virtio_device *device, const struct iovec *data, 
 	if (disk->private_copy) {
 		if (is_write && !charge_budget(disk, offset, length))
 			return VIRTIO_BLK_S_IOERR;
+		if (is_write && length)
+			note_blocks(disk, offset, length);
 		copy_private(disk, data, count, offset, is_write);
 		return VIRTIO_BLK_S_OK;
 	}

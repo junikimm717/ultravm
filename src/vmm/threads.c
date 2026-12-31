@@ -8,7 +8,7 @@
 #include "working_set.h"
 
 // One per vCPU and device, plus the profiler, the terminal and the training run
-#define MAX_THREADS (MAX_VCPUS + MAX_DEVICES + 3)
+#define MAX_THREADS (MAX_VCPUS + MAX_DEVICES + 4)
 
 struct thread_start {
 	void *(*function)(void *);

@@ -101,9 +101,11 @@ def run_step(command):
 
     watcher = threading.Thread(target=watch)
     watcher.start()
-    shell(command)
-    ended.set()
-    watcher.join()
+    try:
+        shell(command)
+    finally:
+        ended.set()
+        watcher.join()
     used, files = memory()
     return {"peak": max(peak, used), "after": used, "files": files}
 

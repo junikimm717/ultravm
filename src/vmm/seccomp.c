@@ -7,6 +7,7 @@
 #define _GNU_SOURCE
 #include "seccomp.h"
 #include "disk_growth.h"
+#include "fork_control.h"
 #include "profiler.h"
 #include "snapshot.h"
 #include "terminal.h"
@@ -103,11 +104,13 @@ static void allow_ioctls(struct syscall_filter *filter, const struct device_summ
 		allow_if(filter, TUNSETOFFLOAD);
 	if (terminal.is_raw)
 		ALLOW_EACH(filter, TCSETS, TCSETS2, TCGETS, TCGETS2);
-	if (snapshot.fd >= 0)
+	if (snapshot.fd >= 0 || fork_control.listen_fd >= 0)
 		ALLOW_EACH(filter, KVM_GET_MP_STATE, KVM_GET_SREGS, KVM_GET_DEBUGREGS, KVM_GET_XCRS,
 			   KVM_GET_XSAVE2, KVM_GET_LAPIC, KVM_GET_VCPU_EVENTS, KVM_GET_CPUID2,
 			   KVM_GET_MSRS, KVM_GET_DEVICE_ATTR, KVM_GET_TSC_KHZ, KVM_GET_CLOCK,
 			   KVM_GET_IRQCHIP);
+	if (fork_control.listen_fd >= 0)
+		ALLOW_EACH(filter, KVM_SET_USER_MEMORY_REGION, KVM_GET_DIRTY_LOG);
 	if (profiler.interval_us)
 		ALLOW_EACH(filter, KVM_TRANSLATE, TCGETS, TCGETS2); // the C library calls isatty()
 }
@@ -173,7 +176,8 @@ static void allow_c_library_calls(struct syscall_filter *filter)
 void build_syscall_filter(struct syscall_filter *filter)
 {
 	const struct device_summary summary = summarize_devices();
-	const bool may_save_snapshot = snapshot.fd >= 0;
+	const bool can_fork = fork_control.listen_fd >= 0;
+	const bool may_save_snapshot = snapshot.fd >= 0 || can_fork;
 	filter->length = 0;
 	LOAD_FIELD(filter, arch);
 	add_instruction(filter, BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0);
@@ -187,8 +191,10 @@ void build_syscall_filter(struct syscall_filter *filter)
 	allow_device_calls(filter, &summary);
 	if (may_save_snapshot)
 		ALLOW_EACH(filter, SYS_pwrite64, SYS_ftruncate, SYS_fstat, SYS_newfstatat);
-	if (training.duration_ms)
+	if (training.duration_ms || can_fork)
 		allow_if(filter, SYS_pread64);
+	if (can_fork)
+		ALLOW_EACH(filter, SYS_recvmsg, SYS_getrandom, SYS_poll, SYS_accept4, SYS_close);
 	if (profiler.interval_us || may_save_snapshot)
 		ALLOW_EACH(filter, SYS_tgkill, SYS_getpid, SYS_rt_sigprocmask, SYS_rt_sigreturn);
 	allow_returning_memory(filter);

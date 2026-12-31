@@ -2,6 +2,7 @@
 // Loads the pages of a snapshot that its copies need when they start, all at once.
 #define _GNU_SOURCE
 #include "working_set.h"
+#include "layers.h"
 #include "snapshot.h"
 #include "trace.h"
 
@@ -46,7 +47,7 @@ static void request_pages(uint64_t first, uint64_t end)
 void working_set_request(void)
 {
 	const struct snapshot_header *header = snapshot.header;
-	if (!header->page_run_count || samples_are_in_memory(header))
+	if (header->has_layers || !header->page_run_count || samples_are_in_memory(header))
 		return;
 	uint64_t first = header->page_runs[0].first_page, end = first;
 	for (uint32_t i = 0; i < header->page_run_count; i++) {
@@ -73,6 +74,7 @@ static const struct page_run *take_run(atomic_uint *next)
 
 void working_set_copy(void)
 {
+	layers_load_loose_pages();
 	const struct page_run *run;
 	while ((run = take_run(&next_to_copy))) {
 		// Hosts before Linux 5.14 refuse this. The guest then causes the copies itself.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The rings of virtio devices. They and everything they point to are under the control of the
 // guest: descriptors are copied once, and the copy is checked before use.
+#include "changes.h"
 #include "guest_memory.h"
 #include "virtio.h"
 #include "vm.h"
@@ -26,7 +27,10 @@ bool ring_open(struct ring *ring, struct virtqueue *queue)
 	ring->descriptors = guest_pointer(queue->descriptors, 16ull * size);
 	ring->available = guest_pointer(queue->available, 6 + 2ull * size);
 	ring->used = guest_pointer(queue->used, 6 + 8ull * size);
-	return ring->descriptors && ring->available && ring->used;
+	if (!ring->descriptors || !ring->available || !ring->used)
+		return false;
+	changes_note_memory(ring->used, 6 + 8ull * size);
+	return true;
 }
 
 bool ring_has_chain(const struct ring *ring, uint16_t ahead)
@@ -55,8 +59,10 @@ void ring_read_chain(const struct ring *ring, uint16_t ahead, int max_segments, 
 			return;
 		chain->segments[i].iov_base = buffer;
 		chain->segments[i].iov_len = descriptor.len;
-		if (descriptor.flags & VRING_DESC_F_WRITE)
+		if (descriptor.flags & VRING_DESC_F_WRITE) {
 			chain->writable_length += descriptor.len;
+			changes_note_memory(buffer, descriptor.len);
+		}
 		if (!(descriptor.flags & VRING_DESC_F_NEXT)) {
 			chain->count = i + 1;
 			return;
