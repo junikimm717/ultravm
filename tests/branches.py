@@ -197,13 +197,17 @@ def progress(vms, name):
 
 
 def expect_progress(vms, name):
-    begin, deadline = progress(vms, name), time.monotonic() + 10
-    # How many steps each task needs to come back to where it was, and to check everything
-    wanted = [then + steps for then, steps in zip(begin, ROUNDS, strict=True)]
-    while any(now < then for now, then in zip(progress(vms, name), wanted, strict=True)):
-        if time.monotonic() > deadline:
-            raise CheckFailed(f"the programs in {name} do not go on: {progress(vms, name)}")
+    """Until each task has come back to where it was and checked everything. Slow is fine, stuck is not."""
+    begin = now = progress(vms, name)
+    last_step = [time.monotonic()] * len(now)
+    while any(then + steps > step for then, steps, step in zip(begin, ROUNDS, now, strict=True)):
         time.sleep(0.05)
+        before, now = now, progress(vms, name)
+        for task, (then, step) in enumerate(zip(before, now, strict=True)):
+            if step != then:
+                last_step[task] = time.monotonic()
+            elif time.monotonic() - last_step[task] > 5:
+                raise CheckFailed(f"task {task} in {name} is stuck: {begin}, then {now}")
 
 
 @check("fvm fork: nothing gets lost while memory and disk are changing")
