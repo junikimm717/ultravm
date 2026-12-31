@@ -33,9 +33,9 @@ the command. Changes do not come back. To get files out at the end, also after a
 must not exist yet. For several steps, use a VM that stays:
 
     fvm start IMAGE NAME
-    fvm push NAME . /work
+    fvm cp . NAME:/work
     fvm exec -t 600 -w /work NAME -- make
-    fvm pull NAME /work/dist ./result          # ./result must not exist yet
+    fvm cp NAME:/work/dist ./result            # ./result must not exist yet
     fvm stop NAME                              # always, also after a failure
 
 Everything in it is lost when it is stopped. If the work has to go on another day, use `fvm start --keep IMAGE NAME`: its disk

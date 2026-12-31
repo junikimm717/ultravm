@@ -30,14 +30,26 @@ At a terminal, `fvm` also prints how long the VM took to start: ⚡ is below 15 
 ## A VM that stays
 
     fvm start -n user dev job1
-    fvm push job1 ./project /work                     # copy a directory in
+    fvm cp ./project job1:/work                       # copy a directory in
     fvm exec -w /work -t 120 job1 -- npm install
-    fvm pull job1 /work ./result                      # copy it out; ./result must not exist yet
+    fvm cp job1:/work ./result                        # and out again
     fvm stop job1                                     # throw it away
 
 Files and background processes are kept until `fvm stop`. `fvm ls` lists these VMs. Commands do not wait for each other, so
 several people or agents can work in one VM at the same time. Start servers in the background:
 `sh -c 'server >/dev/null 2>&1 &'`.
+
+### Copy files
+
+`fvm cp FROM TO` works like `scp` and `cp -r`, for files and directories, while the VM is running:
+
+    fvm cp notes.txt job1:/work/                      # into the VM
+    fvm cp job1:/work/notes.txt .                     # out of it
+
+- If the target is a directory that exists, the copy goes into it: a second `fvm cp ./project job1:/work` makes `/work/project`. To
+  update the files in `/work` instead, copy the contents: `fvm cp ./project/. job1:/work`. It does not delete anything.
+- On your computer, a directory from a VM always has to be a new one. The VM decides what is in it, and must not be able to overwrite
+  your files.
 
 ### Reach a server in it
 

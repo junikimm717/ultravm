@@ -38,10 +38,10 @@ def check_commands_do_not_wait(test):
         source = test.scratch / "to-copy"
         source.mkdir()
         (source / "big").write_bytes(b"0123456789" * 3_000_000)
-        pushes = [start(test, "push", "many", source, f"/root/{n}") for n in range(4)]
-        expect([push.wait(timeout=20) for push in pushes], [0] * 4, "status of push")
-        pulls = [start(test, "pull", "many", f"/root/{n}", test.scratch / f"{n}") for n in range(4)]
-        expect([pull.wait(timeout=20) for pull in pulls], [0] * 4, "status of pull")
+        copies = [start(test, "cp", source, f"many:{n}") for n in range(4)]
+        expect([copy.wait(timeout=20) for copy in copies], [0] * 4, "status of copies in")
+        copies = [start(test, "cp", f"many:{n}", test.scratch / f"{n}") for n in range(4)]
+        expect([copy.wait(timeout=20) for copy in copies], [0] * 4, "status of copies out")
         for number in range(4):
             copy = (test.scratch / str(number) / "big").read_bytes()
             expect(copy == b"0123456789" * 3_000_000, True, "whether a copy is unchanged")

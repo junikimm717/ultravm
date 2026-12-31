@@ -215,23 +215,6 @@ def check_two_simultaneous_starts_with_the_same_name_give(test):
         expect(wait_until_no_children(5), {}, f"round {number}: VMs that nobody can stop")
 
 
-@check("push and pull copy a directory unchanged")
-def check_push_and_pull_copy_a_directory_unchanged(test):
-    source, result = test.scratch / "source", test.scratch / "result"
-    source.mkdir()
-    (source / "file").write_bytes(os.urandom(5 << 20))
-    (source / "link").symlink_to("file")
-    with test.started("copier"):
-        succeeded(test.fvm("push", "copier", source, "/work/copy"))
-        succeeded(test.fvm("pull", "copier", "/work/copy", result))
-        again = test.fvm("pull", "copier", "/work/copy", result)
-    expect(sorted(path.name for path in result.iterdir()), ["file", "link"], "files")
-    expect(os.readlink(result / "link"), "file", "link")
-    if (source / "file").read_bytes() != (result / "file").read_bytes():
-        raise CheckFailed("the file's contents differ")
-    expect(again.returncode, 125, "status of a pull into an existing directory")
-
-
 @check("clients killed in the middle of a transfer do not disturb the next one")
 def check_clients_killed_in_the_middle_of_a_transfer(test):
     data = test.scratch / "data"

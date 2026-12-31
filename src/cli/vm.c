@@ -357,6 +357,14 @@ int connect_to_vm(const char *name)
 	return connection;
 }
 
+int connect_or_die(const char *name)
+{
+	int connection = connect_to_vm(name);
+	if (connection < 0)
+		die("no running VM named %s (to see all: fvm ls)", name);
+	return connection;
+}
+
 // The VM may have ended long ago, and its process number may belong to something else by now.
 static bool is_vm_process(pid_t pid)
 {

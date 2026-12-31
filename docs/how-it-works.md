@@ -43,7 +43,7 @@ A VM that goes on running [gives memory back](many-vms.md#ai-agents-that-work-in
 
 `fvm start` does the same but leaves the VM running. Such a VM needs more than one line, because several commands can run in it at
 once. So VMs have a second device, a virtio-vsock, which provides up to 64 direct connections to the agent. This is no network
-either, and only the host can open them. Each `exec`, `push`, `pull` and `save` uses one. With `fvm forward`, so does each
+either, and only the host can open them. Each `exec`, `cp` and `save` uses one. With `fvm forward`, so does each
 program that connects to the port, and the agent connects to the port inside the VM.
 
 ## Reaching only some servers

@@ -42,8 +42,8 @@ const char help_overview[] =
 	"A VM that stays, for many commands:\n"
 	"  fvm start [OPTIONS] IMAGE NAME\n"
 	"  fvm exec [OPTIONS] NAME -- COMMAND...\n"
-	"  fvm push NAME HOST_DIR VM_DIR     copy a directory into the VM\n"
-	"  fvm pull NAME VM_DIR HOST_DIR     copy a directory out of the VM\n"
+	"  fvm cp PATH NAME:PATH             copy a file or directory into the VM\n"
+	"  fvm cp NAME:PATH PATH             or out of it\n"
 	"  fvm forward NAME [PORT...]        reach servers in the VM from this computer\n"
 	"  fvm save NAME IMAGE               make an image from it, to start others like it\n"
 	"  fvm ls                            list these VMs\n"
@@ -105,7 +105,7 @@ const char help_run[] =
 const char help_start[] =
 	"usage: fvm start [--keep] [OPTIONS] IMAGE NAME, or fvm start [OPTIONS] NAME\n"
 	"\n"
-	"Starts a VM that runs until 'fvm stop NAME'. Use it with fvm exec, push and pull.\n"
+	"Starts a VM that runs until 'fvm stop NAME'. Use it with fvm exec and fvm cp.\n"
 	IMAGE_ARGUMENT
 	"\n"
 	"With --keep, the VM gets a disk of its own, and keeps it when it is stopped or the\n"
@@ -125,18 +125,20 @@ const char help_exec[] =
 	"\n"
 	COMMAND_OPTIONS;
 
-const char help_push[] =
-	"usage: fvm push [-t SECONDS] NAME HOST_DIR VM_DIR\n"
+const char help_cp[] =
+	"usage: fvm cp [-t SECONDS] FROM TO\n"
 	"\n"
-	"Copies the contents of HOST_DIR into VM_DIR, which is created if necessary.\n"
+	"Copies a file or a directory between this computer and a running VM. One of the two is\n"
+	"in the VM: NAME:PATH. Without a / in front, that path is relative to /root.\n"
 	"\n"
-	"  -t SECONDS     give up after this time; the exit status is then 124\n";
-
-const char help_pull[] =
-	"usage: fvm pull [-t SECONDS] NAME VM_DIR HOST_DIR\n"
+	"  fvm cp notes.txt job1:/work/      into the VM\n"
+	"  fvm cp job1:/work/notes.txt .     out of it\n"
+	"  fvm cp project job1:/work         /work, or /work/project if /work already exists\n"
+	"  fvm cp project/. job1:/work       always what is in it, without the directory itself\n"
 	"\n"
-	"Copies the contents of VM_DIR to HOST_DIR, which must not exist yet: the VM decides what\n"
-	"is in there, and must not be able to overwrite anything of yours.\n"
+	"In the VM, missing directories are created, and files with the same name are replaced.\n"
+	"Here, a file is replaced, but a directory has to be new: the VM decides what is in it,\n"
+	"and must not be able to overwrite anything of yours.\n"
 	"\n"
 	"  -t SECONDS     give up after this time; the exit status is then 124\n";
 

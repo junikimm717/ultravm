@@ -18,7 +18,7 @@ do not trust. And of course the programs in an image can lie to whoever uses it:
 While an image is booted to take its snapshot, its services run without any network connection.
 
 A repository could bring a directory `.fvm` with images along. `fvm` only uses one that `fvm init` has made on this computer: it
-contains a secret that is also in `~/.config/fvm`. It is not copied into VMs with `-i` or `push`. Keep it to yourself.
+contains a secret that is also in `~/.config/fvm`. It is not copied into VMs with `-i` or `fvm cp`. Keep it to yourself.
 
 There has been no independent review, and nearly everything was tested on two computers with AMD processors. The tests in
 `tests/run.py` also ran on Intel once, in rented machines at AWS with Ubuntu 26.04, except for one that needs more memory than
@@ -43,7 +43,7 @@ Processor time and network traffic are not limited, and the number of VMs only i
 2. **Few devices.** The hypervisor, `fastvm`, has a console, disks, and optionally a network card, a channel to `fvm`, and
    [direct connections](#direct-connections). Everything the guest writes there is copied once and checked before use.
 3. **A sandbox around the hypervisor.** This is for the case that an attacker finds a bug in `fastvm` and takes it over.
-4. **The client.** `fvm` accepts from the guest what you asked for: output and an exit status, an archive (`pull`), a list of
+4. **The client.** `fvm` accepts from the guest what you asked for: output and an exit status, files (`cp`), a list of
    ports, or the content of its disk (`save`). It checks the form of each message, and does not look inside a disk. The [web terminal](web.md) runs
    several commands in a VM at once, and checks the messages for that in the same way. What it passes on to a visitor's
    browser, such as file names, is only shown as text.
@@ -190,10 +190,10 @@ host with the agent in the VM:
   together they can use up the rest, too. The disk may be manipulated like any other, and is only used inside VMs.
 - `fvm.toml` may come with a repository. It can only have directories copied into the VM that are below its own, also through symbolic
   links, and `fvm` does not use one that belongs to another user. But it does choose the image and the servers that the VM can reach.
-- `pull` receives an archive that the guest made, and unpacks it with the host's `tar`, always into a new directory. The
-  content can still be hostile: symbolic links that point elsewhere, build scripts, git hooks.
-- `pull` has no size limit, so a guest can fill your disk with it. `-t` limits how long it takes.
-- `ultravm --on` sends the input to other machines over `ssh`, and unpacks what comes back like `pull` does. Workers there listen on a
+- To copy a directory out of a VM, `fvm cp` receives an archive that the guest made, and unpacks it with the host's `tar`, always into a
+  new directory. A single file only gets the name that you gave. The content can still be hostile: symbolic links that point elsewhere, build scripts, git hooks.
+- `fvm cp` has no size limit, so a guest can fill your disk with it. `-t` limits how long it takes.
+- `ultravm --on` sends the input to other machines over `ssh`, and unpacks what comes back in the same way. Workers there listen on a
   Unix socket that only your user can open.
 - Snapshots contain all of the guest's memory. Only your user can read them.
 
@@ -219,7 +219,7 @@ host with the agent in the VM:
 
 - **KVM bugs and leaks through the processor's caches** are not covered by any of these layers. See also [what VMs
   share](#memory-that-vms-share).
-- **A VM can keep you waiting.** It may hang, or never answer. Give `exec`, `pull` and `save` a time limit with `-t`.
+- **A VM can keep you waiting.** It may hang, or never answer. Give `exec`, `cp` and `save` a time limit with `-t`.
 - **Exit statuses are claims by the guest.** A command can itself end with 123, 124 or 125, or with 0 after a failure.
 - **No limit on CPU time or network traffic.** Use the host's tools, such as cgroups, if you need one. The number of VMs and their
   memory are only limited if you [set limits](many-vms.md).

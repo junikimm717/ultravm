@@ -60,7 +60,7 @@ class Agent(threading.Thread):
 
     def prepare(self):
         self.fvm("start", self.bench.image, self.name_of_vm)
-        self.fvm("push", self.name_of_vm, str(self.bench.files), "/work")
+        self.fvm("cp", f"{self.bench.files}/.", f"{self.name_of_vm}:/work")
         self.fresh = self.step("nothing")
         self.step("prepare")
 

@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "../agent/protocol.h"
+#include "copy.h"
 #include "files.h"
 #include "fork.h"
 #include "forward.h"
@@ -31,7 +32,6 @@
 #include "tree.h"
 #include "vm.h"
 
-#define HOME_IN_VM "/root"
 #define DEFAULT_UPLOAD_DIRECTORY "/work"
 #define DEFAULT_WRITE_BUDGET "4096" // MiB
 #define RECORDED_TIME "1000"        // milliseconds of a VM's start at most, see record_start()
@@ -43,14 +43,6 @@ struct subcommand {
 	int (*run)(struct options *options, char **arguments);
 	const char *help;
 };
-
-static int connect_or_die(const char *name)
-{
-	int channel = connect_to_vm(name);
-	if (channel < 0)
-		die("no running VM named %s (to see all: fvm ls)", name);
-	return channel;
-}
 
 static void choose_shell(struct options *options)
 {
@@ -132,7 +124,7 @@ static int run(struct options *options, char **arguments)
 		if (!options->command.directory)
 			options->command.directory = DEFAULT_UPLOAD_DIRECTORY;
 		status = push_directory(channel, &options->command, options->upload,
-					options->command.directory);
+					options->command.directory, "");
 		if (status == EXIT_FVM_FAILED)
 			fprintf(stderr, "fvm: could not copy %s into the VM\n", options->upload);
 	}
@@ -164,9 +156,9 @@ static int start(struct options *options, char **arguments)
 	const char *image = arguments[1] ? arguments[0] : NULL;
 	const char *name = arguments[1] ? arguments[1] : arguments[0];
 	if (options->upload)
-		die("start has no option -i; use fvm push after it");
+		die("start has no option -i; use fvm cp after it");
 	if (options->download)
-		die("start has no option -o; use fvm pull later");
+		die("start has no option -o; use fvm cp later");
 	if (options->command.in_terminal)
 		die("start has no option -T; use fvm exec -T after it");
 	return start_vm_to_stay(image, name, options);
@@ -205,18 +197,10 @@ static int exec(struct options *options, char **arguments)
 	return status;
 }
 
-static int push(struct options *options, char **arguments)
+static int copy_command(struct options *options, char **arguments)
 {
 	options->command.deadline = deadline_after(options->time_limit);
-	return push_directory(connect_or_die(arguments[0]), &options->command, arguments[1],
-			      arguments[2]);
-}
-
-static int pull(struct options *options, char **arguments)
-{
-	options->command.deadline = deadline_after(options->time_limit);
-	return pull_directory(connect_or_die(arguments[0]), &options->command, arguments[1],
-			      arguments[2]);
+	return copy(arguments[0], arguments[1], &options->command);
 }
 
 static int save(struct options *options, char **arguments)
@@ -312,8 +296,7 @@ static const struct subcommand subcommands[] = {
     {"run", 1, -1, run, help_run},
     {"start", 1, 2, start, help_start},
     {"exec", 1, -1, exec, help_exec},
-    {"push", 3, 3, push, help_push},
-    {"pull", 3, 3, pull, help_pull},
+    {"cp", 2, 2, copy_command, help_cp},
     {"stop", 1, 1, stop, help_stop},
     {"save", 2, 2, save, help_save},
     {"forward", 1, 17, forward, help_forward},

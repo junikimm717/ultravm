@@ -2,6 +2,8 @@
 // Starting VMs, and finding those that stay running by their names.
 #pragma once
 
+#define HOME_IN_VM "/root"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <sys/types.h>
@@ -56,6 +58,9 @@ void show_messages(const struct vm *vm, int patience);
 // A connection for run_in_guest(). Several can be used at the same time.
 // Returns -1 if there is no running VM of that name.
 int connect_to_vm(const char *name);
+
+// The same, but says so and exits if there is none.
+int connect_or_die(const char *name);
 
 // The same, but the caller has to say what it wants, see DIRECT_ in protocol.h.
 // Returns -1 if there is no running VM of that name.
